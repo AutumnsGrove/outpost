@@ -570,8 +570,16 @@ func TestRenderAppliesTheLiveConfigLast(t *testing.T) {
 		t.Fatal("live/ is pulled before the configs it has to win over")
 	}
 	// A profile's first boot has no live/ yet, and rclone exits 3 for a missing
-	// directory. Guarded, so that boot logs a sentence and not a failed command.
-	if !strings.Contains(out, "if ! sudo -u minecraft rclone copy r2:mc-assets/profiles/cobblemon/live/") {
-		t.Fatal("the live/ pull is not guarded against a first boot with nothing written back")
+	// directory. That one case is a sentence in the log; every other exit code keeps
+	// its own message and stays a failed command, so a broken copy is not mistaken
+	// for a profile nobody has played yet.
+	if !strings.Contains(out, "sudo -u minecraft rclone copy r2:mc-assets/profiles/cobblemon/live/") {
+		t.Fatal("the live/ pull is missing from the template")
+	}
+	if !strings.Contains(out, `[ "$rc" = 3 ]`) {
+		t.Fatal("the live/ pull does not tell an empty profile apart from a failed copy")
+	}
+	if !strings.Contains(out, `exit "$rc"`) {
+		t.Fatal("a failed live/ copy is swallowed instead of being reported")
 	}
 }

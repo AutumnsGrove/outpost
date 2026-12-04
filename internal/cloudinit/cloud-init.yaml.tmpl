@@ -156,10 +156,16 @@ runcmd:{{- if .JavaTarball }}
   #
   # On a profile's first boot nothing has been written back yet, and rclone answers
   # "directory not found" (exit 3). That is not a failure and must not read like
-  # one, so it is turned into a sentence instead of a failed command.
+  # one, and it must not swallow a real one either: anything else is reported with
+  # its exit code and left as a failed command, which is what it was before.
   - |
-    if ! sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/live/ /opt/minecraft/ --exclude "world/**"; then
+    sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/live/ /opt/minecraft/ --exclude "world/**"
+    rc=$?
+    if [ "$rc" = 3 ]; then
       echo "live: nothing written back by a session yet"
+    elif [ "$rc" != 0 ]; then
+      echo "live: could not be applied, so the pack's configs boot instead (rclone exit $rc)"
+      exit "$rc"
     fi
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/scripts/ /opt/minecraft/
 
