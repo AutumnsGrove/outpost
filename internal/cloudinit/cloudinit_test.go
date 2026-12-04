@@ -569,4 +569,9 @@ func TestRenderAppliesTheLiveConfigLast(t *testing.T) {
 	if live < config || live < root {
 		t.Fatal("live/ is pulled before the configs it has to win over")
 	}
+	// A profile's first boot has no live/ yet, and rclone exits 3 for a missing
+	// directory. Guarded, so that boot logs a sentence and not a failed command.
+	if !strings.Contains(out, "if ! sudo -u minecraft rclone copy r2:mc-assets/profiles/cobblemon/live/") {
+		t.Fatal("the live/ pull is not guarded against a first boot with nothing written back")
+	}
 }

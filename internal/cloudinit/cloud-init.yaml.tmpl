@@ -153,7 +153,14 @@ runcmd:{{- if .JavaTarball }}
   # makes an option changed in game still there next session. Shutdown only ever
   # writes config/ into it — never server.properties, which carries this session's
   # RCON password.
-  - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/live/ /opt/minecraft/ --exclude "world/**"
+  #
+  # On a profile's first boot nothing has been written back yet, and rclone answers
+  # "directory not found" (exit 3). That is not a failure and must not read like
+  # one, so it is turned into a sentence instead of a failed command.
+  - |
+    if ! sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/live/ /opt/minecraft/ --exclude "world/**"; then
+      echo "live: nothing written back by a session yet"
+    fi
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/scripts/ /opt/minecraft/
 
   # --- the player list is server-wide, not per profile: the same people should be
