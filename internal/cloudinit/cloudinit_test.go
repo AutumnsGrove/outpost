@@ -548,3 +548,25 @@ func TestValidateRejectsMissingData(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderAppliesTheLiveConfigLast(t *testing.T) {
+	out, err := Render(sample())
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+
+	// live/ is the config the server itself wrote during the last session. It has
+	// to be copied after root/ and config/ — the server's own copy of a file wins
+	// over the pack's copy of the same name, or an option changed in game is
+	// reverted at the next boot and the whole round-trip is pointless.
+	root := strings.Index(out, "profiles/cobblemon/root/")
+	config := strings.Index(out, "rclone copy r2:mc-assets/profiles/cobblemon/config/ /opt/minecraft/config/")
+	live := strings.Index(out, "rclone copy r2:mc-assets/profiles/cobblemon/live/ /opt/minecraft/")
+	scripts := strings.Index(out, "rclone copy r2:mc-assets/profiles/cobblemon/scripts/ /opt/minecraft/")
+	if root < 0 || config < 0 || live < 0 || scripts < 0 {
+		t.Fatalf("root=%d config=%d live=%d scripts=%d; a pull is missing from the template", root, config, live, scripts)
+	}
+	if live < config || live < root {
+		t.Fatal("live/ is pulled before the configs it has to win over")
+	}
+}

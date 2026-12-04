@@ -9,6 +9,10 @@
 //	mc-assets/config/
 //	mc-assets/scripts/{start.sh,stop.sh}
 //	mc-assets/root/            a fetched modpack's non-mod files: config/, kubejs/, defaultconfigs/
+//	mc-assets/live/            what the last session's server wrote back: config/ (see LiveDir)
+//
+// Everything above is scoped by profile as mc-assets/profiles/<id>/..., and the
+// world bucket by mc-worlds/profiles/<id>/...
 //
 // A missing world is not this package's problem: mc-worlds/current/world.tar.gz
 // is written by the VPS on shutdown, and its absence just means Minecraft
@@ -108,6 +112,18 @@ func ProfilePrefix(profile string) string {
 	}
 	return "profiles/" + profile + "/"
 }
+
+// LiveDir is what the box writes back on its way out: the config/ directory the
+// server actually ran with. It is copied to /opt/minecraft LAST on the next boot,
+// after root/ and config/, and that order is the whole feature — the server's own
+// copy of a file beats the pack's copy of the same name, so an option changed in
+// game is still there next session instead of being reverted by the boot.
+//
+// publish deliberately does not own this prefix: it never writes one and prune
+// never clears it. A fetched pack keeps its configs in root/config/, so a prune
+// over live/ would erase the live layer every re-publish, which is the same bug
+// with more steps. Options.ResetLive is the way to hand it back.
+const LiveDir = "live/"
 
 // playerKeys are the two files that belong to the server rather than to a
 // profile. internal/roster writes them; cloud-init copies them last, over
@@ -217,6 +233,12 @@ type Options struct {
 	// pack.json turns this on by itself: two versions of the same mod in mods/ is
 	// a discovered-then-crashed server, not a warning.
 	Prune bool
+
+	// ResetLive deletes what the last session's server wrote back (LiveDir), so the
+	// pack's own configs apply again. The live layer wins over the pack on purpose,
+	// and that is only safe while there is a way to drop it: a setting changed in
+	// game by mistake would otherwise outlive every re-publish.
+	ResetLive bool
 
 	// Regions are the plans a session can be rented on, used only to refuse a
 	// pack none of them has the RAM for. Empty skips that check.
@@ -357,6 +379,17 @@ func Run(ctx context.Context, st Store, opts Options) (Result, error) {
 	res.Warnings = append(res.Warnings, pf.Warnings...)
 	discardWorld = pf.Discard
 
+	// A live config written by another pack is the same mistake as a world built by
+	// another pack: it names mods that are not installed and settings for versions
+	// that are not here. The world guard refuses that case unless somebody says
+	// otherwise, and when they do, the config the last pack left behind goes too —
+	// the pack being published now gets to decide its own defaults. Compared against
+	// the asset marker rather than the world's, because that is the record of what
+	// was installed here and it exists even when no world was ever saved.
+	if prev, ok := installedPack(ctx, st, opts); ok && pf.Pack != nil && !prev.SamePack(*pf.Pack) {
+		opts.ResetLive = true
+	}
+
 	if pf.Packed {
 		pk := pf.Pack
 		// Pruning is not optional for a pack: the previous version's jars have to
@@ -466,8 +499,18 @@ func Run(ctx context.Context, st Store, opts Options) (Result, error) {
 		if err != nil {
 			return res, err
 		}
-		res.Removed = removed
+		res.Removed = append(res.Removed, removed...)
 	}
+	// Asked for on purpose: the pack's configs are the ones that should boot, so the
+	// copy the last session left behind goes.
+	if opts.ResetLive {
+		removed, err := resetLive(ctx, st, opts)
+		if err != nil {
+			return res, err
+		}
+		res.Removed = append(res.Removed, removed...)
+	}
+	sort.Strings(res.Removed)
 
 	if opts.DryRun {
 		log.Info("dry run: nothing written", "upload", len(res.Uploaded), "prune", len(res.Removed))
@@ -822,6 +865,40 @@ func prune(ctx context.Context, st Store, opts Options, objects []Object, everyt
 		}
 	}
 	sort.Strings(removed)
+	return removed, nil
+}
+
+// installedPack is the pack this profile's assets currently hold, when the marker
+// says so. Read before the upload, so the answer is about the last publish rather
+// than this one.
+func installedPack(ctx context.Context, st Store, opts Options) (Pack, bool) {
+	raw, err := st.Get(ctx, opts.AssetBucket, profilePrefix(opts.ProfileOf())+PackFile)
+	if err != nil {
+		return Pack{}, false
+	}
+	var p Pack
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return Pack{}, false
+	}
+	return p, true
+}
+
+// resetLive drops the config the last session wrote back, when the person asked
+// for the pack's own configs again.
+func resetLive(ctx context.Context, st Store, opts Options) ([]string, error) {
+	existing, err := st.List(ctx, opts.AssetBucket, profilePrefix(opts.ProfileOf())+LiveDir)
+	if err != nil {
+		return nil, err
+	}
+	var removed []string
+	for _, obj := range existing {
+		if !opts.DryRun {
+			if err := st.Remove(ctx, opts.AssetBucket, obj.Key); err != nil {
+				return removed, err
+			}
+		}
+		removed = append(removed, obj.Key)
+	}
 	return removed, nil
 }
 

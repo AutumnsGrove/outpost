@@ -25,6 +25,7 @@ func (a *app) publishCmd() *cobra.Command {
 		profile   string
 		newWorld  bool
 		keepWorld bool
+		resetLive bool
 		dryRun    bool
 	)
 
@@ -86,6 +87,7 @@ func (a *app) publishCmd() *cobra.Command {
 				Regions:      a.cfg.Regions,
 				NewWorld:     newWorld,
 				KeepWorld:    keepWorld,
+				ResetLive:    resetLive,
 				Log:          a.log,
 			}
 
@@ -98,6 +100,10 @@ func (a *app) publishCmd() *cobra.Command {
 				fmt.Printf("note    %s\n", w)
 			}
 			for _, k := range res.Removed {
+				if strings.Contains(k, "/"+publish.LiveDir) {
+					fmt.Printf("dropped %s\n", k)
+					continue
+				}
 				fmt.Printf("pruned  %s\n", k)
 			}
 
@@ -132,6 +138,7 @@ func (a *app) publishCmd() *cobra.Command {
 	f.BoolVar(&prune, "prune", false, "delete mods/ and config/ keys that are not in the pack (always on when the pack has a pack.json)")
 	f.BoolVar(&newWorld, "new-world", false, "discard the saved world when it was made by another pack (it goes to trash/ first)")
 	f.BoolVar(&keepWorld, "keep-world", false, "load a world saved by another pack anyway")
+	f.BoolVar(&resetLive, "reset-config", false, "discard the config the last session wrote back, so the pack's own configs apply again")
 	f.BoolVar(&dryRun, "dry-run", false, "show what would change without touching R2")
 
 	return cmd

@@ -1244,3 +1244,62 @@ copy to our own bucket for our own box is that use — not redistribution. It is
 here rather than glossed over because the next person should get to weigh it.
 
 The debt is four jars instead of three, and #59 still pays it.
+
+## Decision from the config round-trip (2026-12-03)
+
+### 50. The config the server ran with comes home, and boots last
+
+The ask started as a mod question: FallingTree refused mangrove and huge-fungus trees as
+"too big". The knob is `trees.maxSize` (100, with `maxSizeAction: ABORT`), and changing it
+exposed the real problem — a config changed in game did not stick. Nothing on the way out
+carried one. Boot rebuilds `/opt/minecraft/config` from R2, shutdown uploaded only
+`world/`, and the box is deleted, so an option set in game survived exactly one session
+and then went back to whatever the pack shipped.
+
+Now shutdown uploads `config/` as well, to `mc-assets/profiles/<id>/live/config/`, and
+cloud-init copies `live/` to `/opt/minecraft` **last**: after `root/`, after `config/`,
+after `mods/`. The order is the feature. A file the server wrote beats the pack's copy of
+the same name, so a changed option is still there next boot.
+
+That is also why `live/` is a prefix publish never writes and `prune` never clears. A
+fetched pack keeps its configs in `root/config/`, so a prune over `live/` would
+erase the live layer on every re-publish — the same bug with more steps. `outpost publish
+--reset-config` is the way back to the pack's values, and it touches `live/` and nothing
+else.
+
+Three smaller decisions worth their lines:
+
+- **`copy`, never `sync`.** Sync deletes what the source no longer has, and the source is
+  a boot that may have failed to pull the pack's configs down. The pack's copy is then the
+  only other one, so an additive upload is the only safe direction. A stale key is a
+  nuisance; a deleted config is a lost file.
+- **A failed config upload does not fail the save.** The world is the thing that cannot be
+  replaced and the pack's configs are still in R2, so the script answers `CONFIG=0` and
+  the orchestrator logs a warning while the world goes up as usual. The size of the world
+  is still the last line printed, because that is what the save reads.
+- **A different pack clears it.** A live config written by another pack is the same mistake
+  as a world built by another pack: it names mods that are not installed and settings for
+  versions that are not here. So a publish whose pack does not match the one in the
+  profile's asset marker resets the live layer by itself. It is compared against the asset
+  marker and not the world's, because that is the record of what is installed here and it
+  exists even when no world was ever saved.
+- **Junk has a lid.** `*.log` and `hs_err_pid*` are excluded and `--max-size 8M` stops a
+  JVM crash dump from being treated as a config.
+
+Not done, deliberately: `live/` carries `config/` only. `server.properties` is generated
+per session and holds that session's RCON password, so a "what the server wrote" directory
+that swept it up would either put the password in R2 or ship a stale one over the fresh
+copy.
+
+FallingTree itself is set to 400 logs and a 2000-block scan, well past the largest
+mangrove or huge fungus, with `maxSizeAction` left on `ABORT` because `CUT` chops to the
+limit and leaves the top of the tree floating. It is `root/config/fallingtree.json` in the
+live pack, published with `--profile fabulously-optimized-26-3`: dry run first (`upload=1
+prune=0`), then `uploaded 1 file(s), 161 B` with 110 unchanged. Partial JSON is safe here
+because `ConfigLoader` hands Gson a default instance, so an omitted field keeps the mod's
+own default and the file is rewritten whole on the next start.
+
+The limit to say out loud: a config only survives if the session that changed it ends
+normally. A box that is destroyed mid-session — a failed save that leaves it running, a
+manual delete — loses the config it was running with, exactly as it loses nothing of the
+world only because the world is uploaded first.

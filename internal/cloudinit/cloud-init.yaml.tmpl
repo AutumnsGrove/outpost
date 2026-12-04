@@ -147,6 +147,13 @@ runcmd:{{- if .JavaTarball }}
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/server/ /opt/minecraft/ --exclude "world/**"
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/mods/ /opt/minecraft/mods/
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/config/ /opt/minecraft/config/
+  # live/ is what the server itself wrote during the last session, uploaded on
+  # shutdown. It goes on last, after root/ and config/, because the server's own
+  # copy of a file has to win over the pack's copy of the same name: that is what
+  # makes an option changed in game still there next session. Shutdown only ever
+  # writes config/ into it — never server.properties, which carries this session's
+  # RCON password.
+  - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/live/ /opt/minecraft/ --exclude "world/**"
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/scripts/ /opt/minecraft/
 
   # --- the player list is server-wide, not per profile: the same people should be

@@ -1155,8 +1155,6 @@ func (o *Orchestrator) persistWorld(ctx context.Context, st store.ServerState) (
 		return 0, fmt.Errorf("minecraft did not stop within two minutes, not archiving a live world: %w", err)
 	}
 
-	// rclone runs on the VPS, so the world crosses the network once (out to R2)
-	// instead of twice (down to the Potato and back up).
 	// The profile the session booted, not the profile that is active now: a switch
 	// while this server was up must not file its world under the new one.
 	profile := st.Profile
@@ -1167,7 +1165,35 @@ func (o *Orchestrator) persistWorld(ctx context.Context, st store.ServerState) (
 		return 0, err
 	}
 
-	script := fmt.Sprintf(`set -e
+	script := o.saveScript(profile)
+
+	out, err := o.deps.Remote.Run(ctx, host, script)
+	if err != nil {
+		return 0, err
+	}
+
+	size, configKept := parseSaveOutput(out)
+	if !configKept {
+		// Not fatal on purpose: the world is the thing that cannot be replaced, and
+		// the pack's own copy of every config is still in R2. The next boot just
+		// starts from the pack's values again.
+		o.log.Warn("config upload failed, the pack's configs boot next session", "profile", profile)
+	}
+	if size == 0 {
+		return 0, fmt.Errorf("world upload reported no size: %s", strings.TrimSpace(out))
+	}
+
+	_ = o.store.MetaSet("save_attempts", "0")
+	return size, nil
+}
+
+// saveScript is the shell the box runs to ship home what only it knows: the world,
+// and the configs the server wrote while it ran.
+//
+// rclone runs on the VPS, so the world crosses the network once (out to R2)
+// instead of twice (down to the Potato and back up).
+func (o *Orchestrator) saveScript(profile string) string {
+	return fmt.Sprintf(`set -e
 cd /opt/minecraft
 tar -czf /tmp/outpost-world.tar.gz world
 SIZE=$(stat -c%%s /tmp/outpost-world.tar.gz)
@@ -1176,25 +1202,32 @@ rclone copyto /tmp/outpost-world.tar.gz r2:%[1]s/profiles/%[2]s/world.tar.gz --r
 rclone copyto /tmp/outpost-world.tar.gz r2:%[1]s/profiles/%[2]s/backups/world-$STAMP.tar.gz --retries 3
 rclone delete r2:%[1]s/profiles/%[2]s/backups/ --include "world-*.tar.gz" --min-age 14d || true
 rm -f /tmp/outpost-world.tar.gz
-echo SIZE=$SIZE`, o.cfg.Server.WorldBucket, profile)
+# The config the server actually ran with, so an option changed in game survives the
+# box (PLAN 50). copy, never sync: a config the boot failed to pull down is one sync
+# would delete from R2, and the pack's copy is the only other one. *.log and
+# hs_err_pid* are a JVM crash dump rather than a config, and --max-size is the
+# backstop for the day a mod writes a big one anyway.
+if rclone copy config/ r2:%[3]s/profiles/%[2]s/%[4]s --exclude "*.log" --exclude "hs_err_pid*" --max-size 8M --retries 3; then
+  echo CONFIG=1
+else
+  echo CONFIG=0
+fi
+echo SIZE=$SIZE`, o.cfg.Server.WorldBucket, profile, o.cfg.Server.AssetBucket, publish.LiveDir+"config/")
+}
 
-	out, err := o.deps.Remote.Run(ctx, host, script)
-	if err != nil {
-		return 0, err
-	}
-
-	var size int64
+// parseSaveOutput reads the two answers the save script prints: the size of the
+// world it uploaded, and whether the configs made it up.
+func parseSaveOutput(out string) (size int64, configKept bool) {
 	for _, line := range strings.Split(out, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "SIZE="); ok {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "SIZE="); ok {
 			_, _ = fmt.Sscanf(v, "%d", &size)
 		}
+		if line == "CONFIG=1" {
+			configKept = true
+		}
 	}
-	if size == 0 {
-		return 0, fmt.Errorf("world upload reported no size: %s", strings.TrimSpace(out))
-	}
-
-	_ = o.store.MetaSet("save_attempts", "0")
-	return size, nil
+	return size, configKept
 }
 
 // probe opens RCON, asks for the player list and hangs up. Short-lived on
