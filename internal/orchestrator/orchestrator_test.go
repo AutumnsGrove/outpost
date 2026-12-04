@@ -1344,3 +1344,73 @@ func TestStartFallsBackToTheConfiguredPlanWhenNothingIsChosen(t *testing.T) {
 		t.Fatalf("created = %v, want the region's default", h.servers.created)
 	}
 }
+
+func TestTheSaveScriptShipsTheConfigHomeToItsOwnPrefix(t *testing.T) {
+	h := newHarness(t)
+	script := h.o.saveScript("fabulously-optimized-26-3")
+
+	// The world is what cannot be replaced, so it is the arm that must not depend
+	// on anything else: uploaded first, and its size echoed last.
+	if !strings.Contains(script, "r2:mc-worlds/profiles/fabulously-optimized-26-3/world.tar.gz") {
+		t.Fatalf("the world is not archived:\n%s", script)
+	}
+	// The configs go to the live layer, in the asset bucket, and never over the
+	// pack's own root/ or config/ keys.
+	want := "rclone copy config/ r2:mc-assets/profiles/fabulously-optimized-26-3/live/config/"
+	if !strings.Contains(script, want) {
+		t.Fatalf("the config is not uploaded to the live layer:\n%s", script)
+	}
+	// `copy`, not `sync`: sync would delete the pack's configs from R2 when the
+	// boot failed to pull them down.
+	if strings.Contains(script, "rclone sync") {
+		t.Fatalf("the config upload can delete:\n%s", script)
+	}
+	if !strings.Contains(script, "echo SIZE=$SIZE") {
+		t.Fatalf("the size is no longer the last thing printed:\n%s", script)
+	}
+}
+
+func TestASaveReportsWhetherTheConfigsMadeItUp(t *testing.T) {
+	cases := []struct {
+		name   string
+		out    string
+		size   int64
+		config bool
+	}{
+		{"both", "SIZE=4096\nCONFIG=1\n", 4096, true},
+		{"config failed", "SIZE=4096\nCONFIG=0\n", 4096, false},
+		{"not reported", "SIZE=4096\n", 4096, false},
+		{"size after", "CONFIG=1\nSIZE=2048\n", 2048, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			size, config := parseSaveOutput(c.out)
+			if size != c.size || config != c.config {
+				t.Fatalf("parseSaveOutput(%q) = %d, %v; want %d, %v", c.out, size, config, c.size, c.config)
+			}
+		})
+	}
+}
+
+func TestAFailedConfigUploadStillSavesTheWorld(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.remote.out = "SIZE=4096\nCONFIG=0\n"
+
+	if _, err := h.o.Start(ctx, "eu", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	h.players = 0
+	h.probeErr = nil
+	h.tick(t) // PROVISIONING -> RUNNING
+	h.clock = h.clock.Add(30 * time.Minute)
+	h.tick(t) // idle -> TERMINATING
+	h.tick(t) // archived, finalized
+
+	if got := h.mustState(t); got != store.Offline {
+		t.Fatalf("state = %s, want OFFLINE: a config upload is not the world", got)
+	}
+	if !h.remote.savedWorld() {
+		t.Fatal("the world was not archived")
+	}
+}

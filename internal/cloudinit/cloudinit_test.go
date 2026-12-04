@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -544,6 +545,101 @@ func TestValidateRejectsMissingData(t *testing.T) {
 			mutate(&d)
 			if _, err := Render(d); err == nil {
 				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func TestRenderAppliesTheLiveConfigLast(t *testing.T) {
+	out, err := Render(sample())
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+
+	// live/ is the config the server itself wrote during the last session. It has
+	// to be copied after root/ and config/ — the server's own copy of a file wins
+	// over the pack's copy of the same name, or an option changed in game is
+	// reverted at the next boot and the whole round-trip is pointless.
+	root := strings.Index(out, "profiles/cobblemon/root/")
+	config := strings.Index(out, "rclone copy r2:mc-assets/profiles/cobblemon/config/ /opt/minecraft/config/")
+	live := strings.Index(out, "rclone copy r2:mc-assets/profiles/cobblemon/live/ /opt/minecraft/")
+	scripts := strings.Index(out, "rclone copy r2:mc-assets/profiles/cobblemon/scripts/ /opt/minecraft/")
+	if root < 0 || config < 0 || live < 0 || scripts < 0 {
+		t.Fatalf("root=%d config=%d live=%d scripts=%d; a pull is missing from the template", root, config, live, scripts)
+	}
+	if live < config || live < root {
+		t.Fatal("live/ is pulled before the configs it has to win over")
+	}
+	if !strings.Contains(out, "sudo -u minecraft rclone copy r2:mc-assets/profiles/cobblemon/live/") {
+		t.Fatal("the live/ pull is missing from the template")
+	}
+	if !strings.Contains(out, `[ "$rc" = 3 ]`) {
+		t.Fatal("the live/ pull does not tell an empty profile apart from a failed copy")
+	}
+}
+
+// liveBlock pulls the block that copies live/ out of a rendered cloud-config.
+func liveBlock(t *testing.T, out string) string {
+	t.Helper()
+
+	var doc struct {
+		Runcmd []any `yaml:"runcmd"`
+	}
+	if err := yaml.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	for _, entry := range doc.Runcmd {
+		if s, ok := entry.(string); ok && strings.Contains(s, "/live/") && strings.Contains(s, "rclone") {
+			return s
+		}
+	}
+	t.Fatal("no live/ pull in runcmd")
+	return ""
+}
+
+// cloud-init's util.shellify concatenates every runcmd entry into one
+// #!/bin/sh script, so the live/ block runs with whatever errexit and exits came
+// before it — and a Java profile's entry starts with `set -e`. The block therefore
+// has to survive a failing rclone twice over: not abort on it, and not take the
+// rest of the boot (scripts, whitelist, world restore, systemctl start) with it.
+func TestAFailedLivePullDoesNotAbortTheBoot(t *testing.T) {
+	out, err := Render(sample())
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	block := liveBlock(t, out)
+
+	for _, c := range []struct {
+		name string
+		code int
+		want string
+	}{
+		// A profile's first boot: rclone says the directory is not there.
+		{"first boot", 3, "nothing written back by a session yet"},
+		// Network, credentials, R2 having a bad day: named, not swallowed.
+		{"a real failure", 5, "could not be applied"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin := t.TempDir()
+			stub := filepath.Join(bin, "sudo")
+			if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit "+strconv.Itoa(c.code)+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			// set -e is the Java profile's, and `echo` is the next entry: the boot
+			// only counts as surviving if it still gets there.
+			script := "set -e\n" + block + "\necho the-boot-continues"
+			cmd := exec.Command("sh", "-c", script)
+			cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH")}
+			got, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("a failed live/ pull killed the boot: %v\n%s", err, got)
+			}
+			if !strings.Contains(string(got), c.want) {
+				t.Fatalf("no message for exit %d:\n%s", c.code, got)
+			}
+			if !strings.Contains(string(got), "the-boot-continues") {
+				t.Fatalf("the entries after the live/ pull never ran:\n%s", got)
 			}
 		})
 	}

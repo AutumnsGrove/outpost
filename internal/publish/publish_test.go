@@ -790,3 +790,111 @@ func TestAllowsNobodyCoversTheRosterStatesThatRefuseEveryJoin(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishNeverTouchesTheConfigTheServerWroteBack(t *testing.T) {
+	st := newFakeStore()
+	// What a session's shutdown uploaded, beside the pack's own configs in root/.
+	live := profilePrefix(DefaultProfile) + LiveDir + "config/fallingtree.json"
+	st.objects[live] = []byte("maxSize 400")
+
+	if _, err := Run(context.Background(), st, Options{
+		Dir:         writePack(t),
+		AssetBucket: "mc-assets",
+		Profile:     DefaultProfile,
+		FabricMC:    "1.21.1",
+	}); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+
+	// The live layer is the server's answer, and a re-publish must not revert it:
+	// that is the whole reason it lives outside root/ and config/.
+	if _, ok := st.objects[live]; !ok {
+		t.Fatal("a publish deleted the config the last session wrote back")
+	}
+}
+
+func TestResetConfigHandsTheProfileBackToThePack(t *testing.T) {
+	st := newFakeStore()
+	live := profilePrefix(DefaultProfile) + LiveDir + "config/fallingtree.json"
+	st.objects[live] = []byte("maxSize 400")
+	st.objects[key("config/hand-written.toml")] = []byte("mine")
+
+	res, err := Run(context.Background(), st, Options{
+		Dir:         writePack(t),
+		AssetBucket: "mc-assets",
+		Profile:     DefaultProfile,
+		FabricMC:    "1.21.1",
+		ResetLive:   true,
+	})
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+
+	if _, ok := st.objects[live]; ok {
+		t.Fatal("--reset-config left the live config behind")
+	}
+	// Only the live prefix: a hand-written config is not publish's to delete.
+	if _, ok := st.objects[key("config/hand-written.toml")]; !ok {
+		t.Fatal("--reset-config reached into config/")
+	}
+	if got := strings.Join(res.Removed, ","); !strings.Contains(got, "live/config/fallingtree.json") {
+		t.Fatalf("the reset is not reported as removed: %v", res.Removed)
+	}
+}
+
+func TestResetConfigOnADryRunChangesNothing(t *testing.T) {
+	st := newFakeStore()
+	live := profilePrefix(DefaultProfile) + LiveDir + "config/fallingtree.json"
+	st.objects[live] = []byte("maxSize 400")
+
+	res, err := Run(context.Background(), st, Options{
+		Dir:         writePack(t),
+		AssetBucket: "mc-assets",
+		Profile:     DefaultProfile,
+		FabricMC:    "1.21.1",
+		ResetLive:   true,
+		DryRun:      true,
+	})
+	if err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if _, ok := st.objects[live]; !ok {
+		t.Fatal("a dry run deleted a key")
+	}
+	if len(res.Removed) != 1 {
+		t.Fatalf("a dry run did not report the would-be removal: %v", res.Removed)
+	}
+}
+
+func TestANewPackInAProfileDropsTheOldPacksLiveConfig(t *testing.T) {
+	st := newFakeStore()
+	// Pack A owns the profile's world, and its last session left a config behind.
+	if _, err := Run(context.Background(), st, Options{
+		Dir:         writeModpack(t, testPack()),
+		AssetBucket: "mc-assets",
+		WorldBucket: worldBucket,
+		Profile:     DefaultProfile,
+	}); err != nil {
+		t.Fatalf("first publish: %v", err)
+	}
+	live := profilePrefix(DefaultProfile) + LiveDir + "config/testpack.toml"
+	st.objects[live] = []byte("from pack A")
+
+	// Pack B takes the profile over, and the person says to load A's world anyway.
+	other := testPack()
+	other.Slug = "another-pack"
+	if _, err := Run(context.Background(), st, Options{
+		Dir:         writeModpack(t, other),
+		AssetBucket: "mc-assets",
+		WorldBucket: worldBucket,
+		Profile:     DefaultProfile,
+		KeepWorld:   true,
+	}); err != nil {
+		t.Fatalf("second publish: %v", err)
+	}
+
+	// The config A's server wrote is for mods that are not installed any more.
+	if _, ok := st.objects[live]; ok {
+		t.Fatal("another pack's live config survived the switch")
+	}
+}

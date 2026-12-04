@@ -147,6 +147,34 @@ runcmd:{{- if .JavaTarball }}
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/server/ /opt/minecraft/ --exclude "world/**"
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/mods/ /opt/minecraft/mods/
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/config/ /opt/minecraft/config/
+  # live/ is what the server itself wrote during the last session, uploaded on
+  # shutdown. It goes on last, after root/ and config/, because the server's own
+  # copy of a file has to win over the pack's copy of the same name: that is what
+  # makes an option changed in game still there next session. Shutdown only ever
+  # writes config/ into it — never server.properties, which carries this session's
+  # RCON password.
+  #
+  # On a profile's first boot nothing has been written back yet, and rclone answers
+  # "directory not found" (exit 3); anything else is a real failure and says so with
+  # its exit code. Two rules shape this block, both learned from cloud-init's own
+  # source rather than its docs: `util.shellify` concatenates every runcmd entry into
+  # ONE script, so (a) a Java profile's `set -e` further up is still in force here and
+  # a bare failing command aborts the rest of the boot — the scripts pull, the world
+  # restore and the server start — and (b) an `exit` would take that whole script with
+  # it. So the copy lives in an `if` condition, which errexit does not apply to, and
+  # nothing here exits: the operator reads the message and the boot carries on with
+  # the pack's own configs.
+  - |
+    if sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/live/ /opt/minecraft/ --exclude "world/**"; then
+      :
+    else
+      rc=$?
+      if [ "$rc" = 3 ]; then
+        echo "live: nothing written back by a session yet"
+      else
+        echo "live: could not be applied, so the pack's configs boot instead (rclone exit $rc)"
+      fi
+    fi
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/scripts/ /opt/minecraft/
 
   # --- the player list is server-wide, not per profile: the same people should be
