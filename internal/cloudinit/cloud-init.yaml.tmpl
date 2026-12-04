@@ -155,17 +155,25 @@ runcmd:{{- if .JavaTarball }}
   # RCON password.
   #
   # On a profile's first boot nothing has been written back yet, and rclone answers
-  # "directory not found" (exit 3). That is not a failure and must not read like
-  # one, and it must not swallow a real one either: anything else is reported with
-  # its exit code and left as a failed command, which is what it was before.
+  # "directory not found" (exit 3); anything else is a real failure and says so with
+  # its exit code. Two rules shape this block, both learned from cloud-init's own
+  # source rather than its docs: `util.shellify` concatenates every runcmd entry into
+  # ONE script, so (a) a Java profile's `set -e` further up is still in force here and
+  # a bare failing command aborts the rest of the boot — the scripts pull, the world
+  # restore and the server start — and (b) an `exit` would take that whole script with
+  # it. So the copy lives in an `if` condition, which errexit does not apply to, and
+  # nothing here exits: the operator reads the message and the boot carries on with
+  # the pack's own configs.
   - |
-    sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/live/ /opt/minecraft/ --exclude "world/**"
-    rc=$?
-    if [ "$rc" = 3 ]; then
-      echo "live: nothing written back by a session yet"
-    elif [ "$rc" != 0 ]; then
-      echo "live: could not be applied, so the pack's configs boot instead (rclone exit $rc)"
-      exit "$rc"
+    if sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/live/ /opt/minecraft/ --exclude "world/**"; then
+      :
+    else
+      rc=$?
+      if [ "$rc" = 3 ]; then
+        echo "live: nothing written back by a session yet"
+      else
+        echo "live: could not be applied, so the pack's configs boot instead (rclone exit $rc)"
+      fi
     fi
   - sudo -u minecraft rclone copy r2:{{ .AssetBucket }}/profiles/{{ .Profile }}/scripts/ /opt/minecraft/
 
