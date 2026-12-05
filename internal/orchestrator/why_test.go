@@ -70,6 +70,20 @@ func TestDistillSaysNothingWhenTheLogSaysNothing(t *testing.T) {
 	}
 }
 
+// Warnings the pack emits on every single boot are not a reason. The summary is
+// only ever a line that stood out, and a log whose worst complaint is a SemVer
+// warning has not answered "why" — it has answered "not yet".
+func TestDistillDoesNotMistakeWarningsForACause(t *testing.T) {
+	summary, detail := distill(slowBootLog)
+	if summary != "" {
+		t.Fatalf("a benign warning became the reason: %q", summary)
+	}
+	// The excerpt is still there for a caller that wants it; only the headline withheld.
+	if !strings.Contains(detail, "reference map") && !strings.Contains(detail, "Reference map") {
+		t.Fatalf("the excerpt dropped what the log did say: %q", detail)
+	}
+}
+
 // A live server that stops answering gets asked once, and the answer lands where
 // somebody is already looking: the event trail and the state row's error.
 func TestACrashedServerSaysWhy(t *testing.T) {
@@ -386,6 +400,41 @@ func TestASlowBootIsNotACrash(t *testing.T) {
 	}
 	if crashes := eventsOfKind(t, h, "crash"); len(crashes) != 0 {
 		t.Fatalf("a healthy boot left a crash behind: %q", crashes[0])
+	}
+}
+
+// And it says nothing at all. The trail is a phone screen, and a boot that is
+// merely slow used to put forty lines of mod warnings on it under the heading
+// "the server has not answered RCON yet" — twenty seconds before it came up.
+func TestASlowBenignBootLeavesNoRowInTheTrail(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.o.Start(context.Background(), "eu", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	h.probeErr = errors.New("never comes up")
+	h.remote.out = slowBootLog
+
+	// The ask lands at two minutes with nothing but warnings in the log.
+	for i := 0; i < 6; i++ {
+		h.tick(t)
+	}
+	for _, kind := range []string{"why", "crash"} {
+		if said := eventsOfKind(t, h, kind); len(said) != 0 {
+			t.Fatalf("a benign boot filed a %s: %q", kind, said[0])
+		}
+	}
+
+	// It comes up, so there is nothing to report afterwards either.
+	h.probeErr = nil
+	h.players = 1
+	h.tick(t)
+	if got := h.mustState(t); got != store.Running {
+		t.Fatalf("state = %s, want RUNNING", got)
+	}
+	for _, kind := range []string{"why", "crash"} {
+		if said := eventsOfKind(t, h, kind); len(said) != 0 {
+			t.Fatalf("a healthy boot filed a %s: %q", kind, said[0])
+		}
 	}
 }
 

@@ -1376,3 +1376,46 @@ two positions and the shell's `outpost schedule` takes any instant), a cron-styl
 recurring plan, and cancelling a plan automatically when a manual start happens —
 a manual start five minutes before the planned hour is the same session the plan
 wanted, and `tickSchedule` says so.
+
+## Decision from the quiet-boot branch (2026-12-05)
+
+### 52. A log with nothing wrong in it is not an answer
+
+45 taught the distiller to rank lines by severity so a warning could not beat an
+error. It kept a fallback underneath: if no line stood out, the first interesting
+line became the summary, and the caller — which reads "there is a summary" as
+"the log has answered" — wrote it to the trail. The first session after that
+shipped put this on the panel, 20 seconds before `ready`:
+
+```
+why  the server has not answered RCON yet; it is still booting: Mod dev_isxander_sdl …
+     uses the version release-3.4.14-7 which isn't compatible with Loader's extended
+     semantic version format (Could not parse version number component 'release!'),
+     SemVer is recommended … × 3, then nine "Reference map … could not be read"
+```
+
+Every line there is a warning the pack prints on every healthy boot. The two
+mistakes are the same one at different scales: the fallback made the distiller
+*invent* a cause, and the caller could not tell an invented one from a real one.
+
+**The summary is only ever a line that stood out.** `distill` no longer falls back.
+An exception, an `ERROR`, or a load-bearing line that is not merely a warning — or
+nothing. The excerpt is still returned, because the crash path may want it; what
+changed is that "no summary" now means exactly what the caller thought it meant.
+
+**A `why` with nothing to say says nothing.** The early report exists to catch a
+boot that is going to fail, so it is worth an SSH round trip; it is not worth a
+row when the log is quiet. The session above wrote three rows — an unreadable
+read, a quiet read, and the fallback summary — where it now writes one; the
+unreadable read is still worth saying, because shutdown needs SSH. A boot whose
+logs are all readable wrote two, the quiet read and the fallback summary, and now
+writes none (one, when the first read already had the warnings in it). Those two
+rows were the ones with content; every one of them is gone. The question is still
+not spent — a quiet read may simply be early, and the next attempt asks again —
+and the terminal paths (`provision-timeout`, `rcon-dead`) always report, so a boot
+that never comes up still ends with its reason on the panel.
+
+The screenshot at the top of this section is what "information" looks like when it
+is really a transcript: 1,846 characters in a phone-sized list, none of them the
+reason anything happened. The rule that comes out of it is 45's, one level down:
+a report is only worth having if it is right about *what* as well as *when*.

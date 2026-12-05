@@ -185,13 +185,14 @@ func (o *Orchestrator) reportWhy(ctx context.Context, st store.ServerState, why 
 		// A log with nothing interesting in it is not an answer, it is a log taken too
 		// early: say so, and leave the question for the next attempt. If this box has
 		// already told us why (a slow boot before the timeout), that answer stands.
-		event := "why"
+		//
+		// Nothing is written to the trail for a `why`: a boot that is merely slow is
+		// the normal case, and a row per attempt turns the timeline into a boot log.
+		// The terminal paths always report, so a boot that never comes up still ends
+		// with its reason on the panel.
 		if crash {
-			// Same rule as an unreadable log: a death is a death, whatever the log has
-			// to say about it.
-			event = "crash"
+			_ = o.store.Log("crash", "%s; the server's log says nothing about a failure yet", why)
 		}
-		_ = o.store.Log(event, "%s; the server's log says nothing about a failure yet", why)
 		return o.knownCause(st)
 	}
 	_ = o.store.MetaSet("why_reported", key)
@@ -243,10 +244,14 @@ func (o *Orchestrator) forgetCause() {
 
 // distill turns a log tail into one line and a short excerpt.
 //
-// The first interesting line is usually the load-bearing one ("Mod resolution
-// failed", "Incompatible mods found!", "java.lang.NoSuchMethodError: ..."), and the
-// excerpt keeps the stack frames that name a mod so the culprit is visible without
-// a second SSH session.
+// The summary is only ever a line that stood out — an exception, an ERROR, or a
+// load-bearing line that is not merely a warning. A log whose worst complaint is
+// "Mod x isn't compatible with Loader's extended semantic version format" has not
+// answered "why", and saying it did is how a healthy three-minute boot filled the
+// trail with forty lines of mod noise and then came up twenty seconds later.
+//
+// The excerpt is still returned when nothing stood out, because the crash path may
+// want it; the summary is what the caller decides on.
 func distill(raw string) (summary, detail string) {
 	var kept []string
 	best, bestRank := "", 0
@@ -270,11 +275,6 @@ func distill(raw string) (summary, detail string) {
 	summary = best
 	if len(kept) == 0 {
 		return "", ""
-	}
-	if summary == "" {
-		// Nothing stood out: the first thing the log complained about is the best
-		// available answer, and the caller decides whether it is worth an event.
-		summary = kept[0]
 	}
 	detail = truncate(strings.Join(kept, "\n"), whyKeep)
 	return summary, detail
