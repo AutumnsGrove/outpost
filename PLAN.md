@@ -1333,13 +1333,14 @@ changed is that "no summary" now means exactly what the caller thought it meant.
 **A `why` with nothing to say says nothing.** The early report exists to catch a
 boot that is going to fail, so it is worth an SSH round trip; it is not worth a
 row when the log is quiet. The session above wrote three rows — an unreadable
-read, a quiet read, and the fallback summary — where it now writes one (the
-unreadable read is still worth saying, because shutdown needs SSH); a boot whose
-log is readable throughout writes none where it wrote one, since only the summary
-row ever had content. The question is still not spent — a quiet read may simply be
-early, and the next attempt asks again — and the terminal paths
-(`provision-timeout`, `rcon-dead`) always report, so a boot that never comes up
-still ends with its reason on the panel.
+read, a quiet read, and the fallback summary — where it now writes one; the
+unreadable read is still worth saying, because shutdown needs SSH. A boot whose
+logs are all readable wrote two, the quiet read and the fallback summary, and now
+writes none (one, when the first read already had the warnings in it). Those two
+rows were the ones with content; every one of them is gone. The question is still
+not spent — a quiet read may simply be early, and the next attempt asks again —
+and the terminal paths (`provision-timeout`, `rcon-dead`) always report, so a boot
+that never comes up still ends with its reason on the panel.
 
 The screenshot at the top of this section is what "information" looks like when it
 is really a transcript: 1,846 characters in a phone-sized list, none of them the
