@@ -128,11 +128,13 @@
 	// means the 4pm on this phone, and the browser is the thing that knows it.
 	const HALF_HOUR = 30 * 60 * 1000;
 
-	/** The earliest rent worth planning: half an hour out, on the half hour. */
+	/** The earliest rent worth planning: half an hour out, rounded up to the half
+	 *  hour. Rounded rather than stepped, so 16:30 offers 17:00 and not 17:30. */
 	function earliest(ms: number): Date {
 		const d = new Date(ms + HALF_HOUR);
 		d.setSeconds(0, 0);
-		d.setMinutes(d.getMinutes() <= 30 ? 30 : 60);
+		const m = d.getMinutes();
+		if (m % 30 !== 0) d.setMinutes(m + (30 - (m % 30)));
 		return d;
 	}
 

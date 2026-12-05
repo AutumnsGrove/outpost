@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -239,5 +240,96 @@ func TestScheduleInfoReadsWhatWasWritten(t *testing.T) {
 	}
 	if got.CapSeconds != int64(12*time.Hour/time.Second) {
 		t.Fatalf("cap = %d, want 12h", got.CapSeconds)
+	}
+}
+
+// A plan this build cannot read back must not stop the loop. Tick returns before
+// the state switch, so a propagated error here would leave a rented server with no
+// idle shutdown and no world save — the worst failure this daemon has.
+func TestAnUnreadablePlanIsForgottenInsteadOfStoppingTheLoop(t *testing.T) {
+	h := newHarness(t)
+	h.live(t)
+	if err := h.store.MetaSet(metaScheduleAt, "not-a-time"); err != nil {
+		t.Fatal(err)
+	}
+
+	// h.tick fails the test on an error, which is the first half of the assertion.
+	h.tick(t)
+	if _, ok, err := h.o.ScheduleInfo(); err != nil || ok {
+		t.Fatalf("the unreadable plan was not forgotten (ok=%v, err=%v)", ok, err)
+	}
+	if errors := eventsOfKind(t, h, "error"); len(errors) == 0 || !strings.Contains(errors[0], "could not be read back") {
+		t.Fatalf("the trail does not say the plan was dropped: %v", errors)
+	}
+
+	// And the machine still runs: the idle clock ends the session as usual.
+	h.clock = h.clock.Add(31 * time.Minute)
+	h.tick(t)
+	if got := h.mustState(t); got != store.Terminating {
+		t.Fatalf("state past the idle limit = %s, want TERMINATING: the loop was wedged", got)
+	}
+	if err := h.o.CancelSchedule(context.Background()); err == nil {
+		t.Fatal("cancelling nothing was reported as success")
+	}
+}
+
+// A plan that comes due while a rent is in flight is a start that is happening.
+// Its hold, though, was not written by whoever pressed Start, and dropping it
+// would put the session on the usual clock — the shutdown the plan exists to
+// prevent.
+func TestAPlanDueDuringProvisioningKeepsItsHold(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.o.Start(context.Background(), "eu", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	// Pressed at 12:00, plan for 12:10 with a 6h hold: the rent is still building,
+	// and the plan lands before the 15-minute provisioning timeout.
+	if err := h.o.ScheduleStart(context.Background(), h.clock.Add(10*time.Minute), 6*time.Hour); err != nil {
+		t.Fatalf("schedule: %v", err)
+	}
+	h.probeErr = errors.New("still loading")
+
+	h.clock = h.clock.Add(10 * time.Minute)
+	h.tick(t)
+	if got := h.mustState(t); got != store.Provisioning {
+		t.Fatalf("state = %s, want PROVISIONING", got)
+	}
+	st, err := h.store.GetState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.IdleExtensionSec != int64(6*time.Hour/time.Second) {
+		t.Fatalf("hold = %ds, want 6h written onto the rent in flight", st.IdleExtensionSec)
+	}
+	if _, ok, err := h.o.ScheduleInfo(); err != nil || ok {
+		t.Fatalf("the plan survived (ok=%v, err=%v)", ok, err)
+	}
+
+	// It comes up, and the hold is what the idle clock enforces.
+	h.probeErr = nil
+	h.players = 0
+	h.tick(t)
+	if got := h.mustState(t); got != store.Running {
+		t.Fatalf("state = %s, want RUNNING", got)
+	}
+	h.clock = h.clock.Add(2 * time.Hour)
+	h.tick(t)
+	if got := h.mustState(t); got != store.Idle {
+		t.Fatalf("state two hours into a six-hour hold = %s, want IDLE", got)
+	}
+}
+
+// `outpost schedule off` is the cure for a row that cannot be read back; refusing
+// to clear it would leave editing SQLite as the only way out.
+func TestCancellingAnUnreadablePlanWorks(t *testing.T) {
+	h := newHarness(t)
+	if err := h.store.MetaSet(metaScheduleAt, "2026-13-45T99:99"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.o.CancelSchedule(context.Background()); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if at, _ := h.store.MetaGet(metaScheduleAt); at != "" {
+		t.Fatalf("the unreadable plan is still there: %q", at)
 	}
 }

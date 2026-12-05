@@ -316,8 +316,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	schedule, planned, err := s.orch.ScheduleInfo()
 	if err != nil {
-		s.fail(w, err)
-		return
+		// A plan this build cannot read back is not a reason to 500 the page: the
+		// next tick forgets it (tickSchedule never lets it stop the state machine),
+		// and until then there is simply no plan to show.
+		s.log.Warn("could not read the planned start", "err", err)
+		schedule, planned = orchestrator.Schedule{}, false
 	}
 	out := overviewResponse{
 		Status:    statusResponse{Status: status, FormToken: s.formToken},

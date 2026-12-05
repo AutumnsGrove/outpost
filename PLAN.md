@@ -1348,6 +1348,21 @@ was missed, and nothing is rented. A plan that fails to rent — no capacity, no
 assets, an orphan VPS — spends itself and logs an `error` row. Retrying every
 twenty seconds would be a coin flip on a bill.
 
+**A row it cannot read back is a row it forgets, not a reason to stop.** `Tick`
+reads the plan before the state switch, so an error there is the one error that can
+wedge the whole loop: a rented server with no idle shutdown and no world save.
+`tickSchedule` clears an unreadable plan, logs it, and lets the pass reconcile;
+`CancelSchedule` reads the raw value so `outpost schedule off` still works on one,
+and the page shows no plan rather than a 500. Same rule as the missed path: the
+state machine runs or nothing else matters.
+
+**A plan that lands on a rent already in flight keeps its hold.** A manual Start a
+minute before the hour is the same start the plan wanted, but `extendLocked`
+refuses `PROVISIONING` — there is no session to extend yet. Dropping the hold there
+would put the session on the usual clock, which is the shutdown the plan exists to
+prevent, so the hold is written straight onto the row the provisioning pass carries
+forward, the way `startLocked` writes it.
+
 **The page sends an instant, the daemon never guesses a zone.** The control is a
 day (today/tomorrow) and a half-hour stepper, which is bounded and one-handed; the
 browser turns it into RFC3339 and the daemon stores UTC. `overview.schedule` is

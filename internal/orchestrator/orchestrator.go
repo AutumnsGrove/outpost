@@ -194,6 +194,21 @@ func (o *Orchestrator) rconFailureLimit() int {
 	return maxRCONFailures
 }
 
+// clippedHold is the hold a rent is allowed to carry, clipped to server.max_extend
+// rather than refused: the config may have moved since a plan was made, and a
+// server that comes up on the usual clock beats a planned start that does not come
+// up at all because a number in it was too large.
+func (o *Orchestrator) clippedHold(hold time.Duration) time.Duration {
+	if hold <= 0 {
+		return 0
+	}
+	if cap := o.extendCap(); hold > cap {
+		o.log.Warn("hold is longer than max_extend; clipping", "asked", hold, "cap", cap)
+		return cap
+	}
+	return hold
+}
+
 // extendCap is the ceiling on one deliberate extension, tolerating a config
 // built without defaults the same way rconFailureLimit does.
 func (o *Orchestrator) extendCap() time.Duration {
@@ -538,18 +553,8 @@ func (o *Orchestrator) startLocked(ctx context.Context, region, serverType strin
 		return st, err
 	}
 
-	// The hold a planned start carries. It is clipped rather than refused: the
-	// config may have moved since the plan was made, and a server that comes up
-	// on the usual clock is better than a planned start that does not come up
-	// at all because a number in it was too large.
-	holdSec := int64(0)
-	if hold > 0 {
-		if cap := o.extendCap(); hold > cap {
-			o.log.Warn("planned hold is longer than max_extend; clipping", "asked", hold, "cap", cap)
-			hold = cap
-		}
-		holdSec = int64(hold.Seconds())
-	}
+	hold = o.clippedHold(hold)
+	holdSec := int64(hold.Seconds())
 
 	st = store.ServerState{
 		State:            store.Provisioning,
@@ -771,6 +776,11 @@ const (
 	metaScheduleHold = "schedule_hold"
 )
 
+// scheduleStamp is how a message names the planned hour. UTC is spelled out
+// because the reader's clock is not the daemon's, and a bare "16:00" in a log line
+// would be a guess about which one is meant.
+const scheduleStamp = "Mon 02 Jan 15:04 MST"
+
 // scheduleGrace is how late a planned start may be honoured.
 //
 // A tick that lands a minute or an hour after the hour still rents, because that
@@ -847,7 +857,7 @@ func (o *Orchestrator) ScheduleStart(ctx context.Context, at time.Time, hold tim
 		return fmt.Errorf("a server is still running with an unsaved world (%s); run `outpost stop` to retry the save first", st.VPSID)
 	}
 	if !at.After(o.now()) {
-		return fmt.Errorf("%s has already passed", at.UTC().Format("Mon 02 Jan 15:04 MST"))
+		return fmt.Errorf("%s has already passed", at.UTC().Format(scheduleStamp))
 	}
 	if hold < 0 {
 		return fmt.Errorf("a hold cannot be negative")
@@ -862,7 +872,7 @@ func (o *Orchestrator) ScheduleStart(ctx context.Context, at time.Time, hold tim
 	if err := o.store.MetaSet(metaScheduleHold, fmt.Sprint(int64(hold.Seconds()))); err != nil {
 		return err
 	}
-	_ = o.store.Log("schedule", "start planned for %s%s", at.UTC().Format("Mon 02 Jan 15:04 MST"), holdNote(hold))
+	_ = o.store.Log("schedule", "start planned for %s%s", at.UTC().Format(scheduleStamp), holdNote(hold))
 	return nil
 }
 
@@ -875,15 +885,22 @@ func (o *Orchestrator) CancelSchedule(ctx context.Context) error {
 	}
 	defer unlock()
 
-	due, ok, err := o.ScheduleInfo()
+	// Read the raw value rather than ScheduleInfo: a plan that cannot be parsed is
+	// the one that most needs cancelling, and refusing to clear it would leave hand
+	// editing SQLite as the only cure.
+	at, err := o.store.MetaGet(metaScheduleAt)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if at == "" {
 		return fmt.Errorf("there is no planned start to cancel")
 	}
 	o.clearSchedule()
-	_ = o.store.Log("schedule", "planned start for %s cancelled", due.At.UTC().Format("Mon 02 Jan 15:04 MST"))
+	if when, perr := time.Parse(time.RFC3339, at); perr == nil {
+		_ = o.store.Log("schedule", "planned start for %s cancelled", when.UTC().Format(scheduleStamp))
+	} else {
+		_ = o.store.Log("schedule", "cancelled a planned start that could not be read back (%v)", perr)
+	}
 	return nil
 }
 
@@ -910,14 +927,24 @@ func holdNote(hold time.Duration) string {
 // PROVISIONING, and there is nothing to reconcile on top of that.
 func (o *Orchestrator) tickSchedule(ctx context.Context, st store.ServerState) (handled bool, err error) {
 	due, ok, err := o.ScheduleInfo()
-	if err != nil || !ok {
-		return false, err
+	if err != nil {
+		// A plan this build cannot read back must not stop the state machine. Tick
+		// returns here, before the switch, so propagating the error would leave a
+		// rented server reconciling never again — no idle shutdown, no world save —
+		// which is the worst failure this daemon has. A value it cannot parse is a
+		// plan it forgets, and this pass reconciles normally.
+		o.clearSchedule()
+		_ = o.store.Log("error", "forgot a planned start that could not be read back: %v", err)
+		return false, nil
+	}
+	if !ok {
+		return false, nil
 	}
 	now := o.now()
 	if now.Before(due.At) {
 		return false, nil
 	}
-	stamp := due.At.UTC().Format("Mon 02 Jan 15:04 MST")
+	stamp := due.At.UTC().Format(scheduleStamp)
 	if now.After(due.At.Add(scheduleGrace)) {
 		o.clearSchedule()
 		_ = o.store.Log("schedule", "the planned start for %s was missed: more than %s late, so nothing was rented",
@@ -925,14 +952,32 @@ func (o *Orchestrator) tickSchedule(ctx context.Context, st store.ServerState) (
 		return true, nil
 	}
 
-	hold := time.Duration(due.HoldSeconds) * time.Second
+	// The config may have moved since the plan was made; every use below is of the
+	// clipped value, so the message and the row agree.
+	hold := o.clippedHold(time.Duration(due.HoldSeconds) * time.Second)
 
 	switch st.State {
-	case store.Running, store.Idle, store.Provisioning:
+	case store.Provisioning:
+		// A rent is already in flight — a manual Start pressed a minute before the
+		// hour, or a planned one — so the start is met. The hold is not: it belongs
+		// to whoever rented, and the person who made this plan is the one who is
+		// asleep. So it is written the way startLocked writes it, into the row the
+		// provisioning pass carries forward.
+		if hold > 0 {
+			st.IdleExtensionSec = int64(hold.Seconds())
+			if err := o.store.SetState(st); err != nil {
+				return true, err
+			}
+		}
+		o.clearSchedule()
+		_ = o.store.Log("schedule", "the planned start for %s was not needed: a server was already coming up%s",
+			stamp, holdNote(hold))
+		return true, nil
+	case store.Running, store.Idle:
 		// The plan asked for a server at this hour and there is one, which is the
 		// whole of what it asked for. The hold is the other half and still applies:
 		// it is why the plan was made, and the person who made it may be asleep.
-		if hold > 0 && st.State != store.Provisioning {
+		if hold > 0 {
 			if err := o.extendLocked(ctx, hold); err != nil {
 				_ = o.store.Log("schedule", "the server was already %s at the planned time; the %s hold was not applied: %v",
 					st.State, round(hold), err)
