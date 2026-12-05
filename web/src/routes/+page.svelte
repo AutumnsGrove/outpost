@@ -3,7 +3,16 @@
 	import Check from '@lucide/svelte/icons/check';
 	import Copy from '@lucide/svelte/icons/copy';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import { act, keepUp, getOverview, type ActionKind, type Overview, type ServerState } from '$lib/api';
+	import {
+		act,
+		cancelPlan,
+		getOverview,
+		keepUp,
+		planStart,
+		type ActionKind,
+		type Overview,
+		type ServerState
+	} from '$lib/api';
 	import Hero from '$lib/Hero.svelte';
 	import Players from '$lib/Players.svelte';
 	import Console from '$lib/Console.svelte';
@@ -66,7 +75,10 @@
 		}
 	}
 
-	async function run(action: ActionKind, opts: { type?: string; seconds?: number } = {}) {
+	async function run(
+		action: ActionKind,
+		opts: { type?: string; seconds?: number; at?: string } = {}
+	) {
 		if (!o || pending) return;
 		if (packBusy) {
 			error = 'a pack is being installed — wait for it to finish before starting a server';
@@ -80,7 +92,11 @@
 			const res =
 				action === 'extend'
 					? await keepUp(opts.seconds ?? 0, token)
-					: await act(action, token, opts.type || o.selectedType);
+					: action === 'schedule'
+						? await planStart(opts.at ?? '', opts.seconds ?? 0, token)
+						: action === 'unschedule'
+							? await cancelPlan(token)
+							: await act(action, token, opts.type || o.selectedType);
 			notice = res.message || 'done';
 			confirmStop = false;
 			await refresh();
@@ -180,6 +196,7 @@
 				<Hero
 					{o}
 					{elapsed}
+					{now}
 					{pending}
 					{confirmStop}
 					installing={packBusy}
@@ -187,6 +204,8 @@
 					onstart={() => run('start', { type: plan })}
 					onstop={askStop}
 					onkeep={(seconds) => run('extend', { seconds })}
+					onplan={(at, seconds) => run('schedule', { at, seconds })}
+					oncancel={() => run('unschedule')}
 				/>
 				<Console {live} token={o.status.formToken} />
 				<Players players={o.players} token={o.status.formToken} onchanged={refresh} />

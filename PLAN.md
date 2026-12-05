@@ -1303,3 +1303,61 @@ The limit to say out loud: a config only survives if the session that changed it
 normally. A box that is destroyed mid-session — a failed save that leaves it running, a
 manual delete — loses the config it was running with, exactly as it loses nothing of the
 world only because the world is uploaded first.
+
+## Decision from the planned-start branch (2026-12-05)
+
+### 51. A plan is one instant and a hold, not a schedule
+
+The ask: "it's noon, I want it up at 4", because the person who wants to play at
+five cannot press a button that is behind a page she is asleep away from. The
+existing hold answers the other half of it — a friend who says five and arrives at
+six is a server that shut down at 5:30 — so what is planned is a *start*, and the
+hold is what rides along with it.
+
+**A plan is a row, not a cron entry.** It is `schedule_at` + `schedule_hold` in the
+meta table, and `Tick` reads it before the state switch. That is the whole
+mechanism: one instant, one number, one owner. A cron expression would need a
+parser and a rule for "what does every Tuesday mean when the world is a different
+one by then"; the thing being planned is the single server Outpost has, and there
+is exactly one plan because a second one would be a queue nobody asked for.
+
+**It is in meta, not on `server_state`.** 47 put the hold on the row because a hold
+belongs to a session and should die with it. A plan is the opposite: it is set
+while a session is live ("tomorrow evening"), and `Reset` wiping the row at tonight's
+shutdown must not take tomorrow with it. Reset is `SetState` and the meta table is
+untouched, so this is a schema property rather than a promise.
+
+**The hold is part of the rent, not a second call after it.** `startLocked` takes
+it and writes it into the row it creates. Setting it in a later step would leave a
+window — twenty seconds of `PROVISIONING` on the usual clock — and a tick that
+landed in it would start the wrong countdown. It is also why the refactor exists:
+`Start` is now a lock wrapper around `startLocked`, so `Tick` can rent without
+asking for the locks it is already holding.
+
+**A plan that finds the server already up is a plan that was met.** It does not
+rent a second one. It applies the hold and goes away, which is the case that
+matters: the plan was made for an hour nobody will be at the page, so the hold is
+the part that has to survive contact with the evening. The hold rule is 47's,
+unchanged — a hold shorter than the empty time already run is refused with a log
+line rather than obeyed, because a shorter hold must never be a faster shutdown.
+
+**An hour of grace, then a miss.** A daemon that was restarted, an image update or
+a tick that was mid-save still rents, because all of those are minutes. Four hours
+late is not the start that was planned; the trail gets a `schedule` row saying it
+was missed, and nothing is rented. A plan that fails to rent — no capacity, no
+assets, an orphan VPS — spends itself and logs an `error` row. Retrying every
+twenty seconds would be a coin flip on a bill.
+
+**The page sends an instant, the daemon never guesses a zone.** The control is a
+day (today/tomorrow) and a half-hour stepper, which is bounded and one-handed; the
+browser turns it into RFC3339 and the daemon stores UTC. `overview.schedule` is
+`{at, holdSeconds, capSeconds}` and the reply is in durations, exactly as 47's
+extend reply is, so "starts at 16:00" always means the 16:00 in the room. The
+stepper's ceiling travels with the plan (`capSeconds`) rather than being validated
+after the press.
+
+Deliberately not done: a week or a month of plans from the page (the day toggle is
+two positions and the shell's `outpost schedule` takes any instant), a cron-style
+recurring plan, and cancelling a plan automatically when a manual start happens —
+a manual start five minutes before the planned hour is the same session the plan
+wanted, and `tickSchedule` says so.

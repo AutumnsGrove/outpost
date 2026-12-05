@@ -131,6 +131,9 @@ type overviewResponse struct {
 	// Extend is this session's hold: what the hero's keep-it-up control shows,
 	// and what it is allowed to ask for.
 	Extend orchestrator.Extend `json:"extend"`
+	// Schedule is the pending planned start, absent when there is none. It is a
+	// pointer so "no plan" is distinguishable from "a plan at the zero time".
+	Schedule *orchestrator.Schedule `json:"schedule,omitempty"`
 }
 
 func stamp(t time.Time) string {
@@ -311,6 +314,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	schedule, planned, err := s.orch.ScheduleInfo()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	out := overviewResponse{
 		Status:    statusResponse{Status: status, FormToken: s.formToken},
 		Health:    health,
@@ -323,6 +331,9 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		Build:     buildInfo(),
 		CanUpdate: s.updates.Configured(),
 		Extend:    extend,
+	}
+	if planned {
+		out.Schedule = &schedule
 	}
 	if s.updates.Configured() {
 		// This is also the once-a-page-load "is there anything new" question: it
