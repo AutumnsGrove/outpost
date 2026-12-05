@@ -131,6 +131,9 @@ type overviewResponse struct {
 	// Extend is this session's hold: what the hero's keep-it-up control shows,
 	// and what it is allowed to ask for.
 	Extend orchestrator.Extend `json:"extend"`
+	// Schedule is the pending planned start, absent when there is none. It is a
+	// pointer so "no plan" is distinguishable from "a plan at the zero time".
+	Schedule *orchestrator.Schedule `json:"schedule,omitempty"`
 }
 
 func stamp(t time.Time) string {
@@ -311,6 +314,14 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	schedule, planned, err := s.orch.ScheduleInfo()
+	if err != nil {
+		// A plan this build cannot read back is not a reason to 500 the page: the
+		// next tick forgets it (tickSchedule never lets it stop the state machine),
+		// and until then there is simply no plan to show.
+		s.log.Warn("could not read the planned start", "err", err)
+		schedule, planned = orchestrator.Schedule{}, false
+	}
 	out := overviewResponse{
 		Status:    statusResponse{Status: status, FormToken: s.formToken},
 		Health:    health,
@@ -323,6 +334,9 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		Build:     buildInfo(),
 		CanUpdate: s.updates.Configured(),
 		Extend:    extend,
+	}
+	if planned {
+		out.Schedule = &schedule
 	}
 	if s.updates.Configured() {
 		// This is also the once-a-page-load "is there anything new" question: it

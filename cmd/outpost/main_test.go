@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeConfig(t *testing.T) string {
@@ -59,5 +60,37 @@ func TestEveryCommandDeclaresAKnownCredentialRequirement(t *testing.T) {
 		if v, ok := c.Annotations[requiresCloud]; ok && v != "all" && v != "r2" {
 			t.Errorf("`outpost %s` has requiresCloud=%q, which setup() ignores", c.Name(), v)
 		}
+	}
+}
+
+// "Start it at 4" said at 6pm means tomorrow at 4. A clock time that has already
+// passed today is never the time somebody meant.
+func TestParseWhenReadsTheWayPeopleSayIt(t *testing.T) {
+	loc := time.Local
+	now := time.Date(2026, 12, 5, 18, 30, 0, 0, loc)
+
+	for _, tc := range []struct {
+		arg  string
+		want time.Time
+	}{
+		{"16:00", time.Date(2026, 12, 6, 16, 0, 0, 0, loc)},
+		{"21:15", time.Date(2026, 12, 5, 21, 15, 0, 0, loc)},
+		{"2026-12-06T16:00", time.Date(2026, 12, 6, 16, 0, 0, 0, loc)},
+		{"+90m", now.Add(90 * time.Minute)},
+		{"2h", now.Add(2 * time.Hour)},
+		{"2026-12-06T16:00:00Z", time.Date(2026, 12, 6, 16, 0, 0, 0, time.UTC)},
+	} {
+		got, err := parseWhen(tc.arg, now)
+		if err != nil {
+			t.Errorf("parseWhen(%q): %v", tc.arg, err)
+			continue
+		}
+		if !got.Equal(tc.want) {
+			t.Errorf("parseWhen(%q) = %s, want %s", tc.arg, got, tc.want)
+		}
+	}
+
+	if _, err := parseWhen("soonish", now); err == nil {
+		t.Error("parseWhen(\"soonish\") was accepted")
 	}
 }

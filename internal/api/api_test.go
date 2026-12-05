@@ -632,3 +632,55 @@ func (b *blockedBlobs) Get(ctx context.Context, _, _ string) ([]byte, error) {
 func (b *blockedBlobs) Put(context.Context, string, string, io.Reader, int64, string) error {
 	return nil
 }
+
+func TestThePlanButtonSchedulesAndShowsWhatItPlanned(t *testing.T) {
+	f := newFixture(t, "")
+	token := f.formToken(t)
+	at := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second)
+
+	// A plan with a hold: the clock it rents at, and how long the session then
+	// survives with nobody on it.
+	body := `{"action":"schedule","at":"` + at.Format(time.RFC3339) + `","seconds":21600,"token":"` + token + `"}`
+	rec := f.do("POST", "/api/action", body, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("schedule = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "6h") {
+		t.Fatalf("the reply does not mention the hold: %s", rec.Body.String())
+	}
+
+	plan := decode(t, f.do("GET", "/api/overview", "", nil))["schedule"].(map[string]any)
+	if plan["at"].(string) != at.Format(time.RFC3339) {
+		t.Fatalf("at = %v, want %s", plan["at"], at.Format(time.RFC3339))
+	}
+	if plan["holdSeconds"].(float64) != 21600 {
+		t.Fatalf("holdSeconds = %v, want 21600", plan["holdSeconds"])
+	}
+	// The stepper's ceiling travels with the plan, so the page cannot offer a hold
+	// the daemon would refuse.
+	if plan["capSeconds"].(float64) != float64(12*time.Hour/time.Second) {
+		t.Fatalf("capSeconds = %v, want 12h", plan["capSeconds"])
+	}
+
+	rec = f.do("POST", "/api/action", `{"action":"unschedule","token":"`+token+`"}`, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unschedule = %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, present := decode(t, f.do("GET", "/api/overview", "", nil))["schedule"]; present {
+		t.Fatal("a cancelled plan is still in the overview")
+	}
+}
+
+func TestThePlanButtonRefusesATimeItCannotRead(t *testing.T) {
+	f := newFixture(t, "")
+	token := f.formToken(t)
+	rec := f.do("POST", "/api/action", `{"action":"schedule","at":"tomorrow-ish","token":"`+token+`"}`, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad time = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	// And a plan in the past is a refusal from the orchestrator, not a rent.
+	body := `{"action":"schedule","at":"2000-01-01T00:00:00Z","token":"` + token + `"}`
+	if rec := f.do("POST", "/api/action", body, nil); rec.Code != http.StatusConflict {
+		t.Fatalf("past time = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+}

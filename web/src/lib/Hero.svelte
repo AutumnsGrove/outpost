@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Check from '@lucide/svelte/icons/check';
 	import Circle from '@lucide/svelte/icons/circle';
 	import CircleDot from '@lucide/svelte/icons/circle-dot';
@@ -16,16 +17,21 @@
 	let {
 		o,
 		elapsed,
+		now,
 		pending,
 		confirmStop,
 		installing,
 		plan = $bindable(''),
 		onstart,
 		onstop,
-		onkeep
+		onkeep,
+		onplan,
+		oncancel
 	}: {
 		o: Overview;
 		elapsed: number;
+		/** The page's clock, once a second, so a planned time can count down. */
+		now: number;
 		pending: string | null;
 		confirmStop: boolean;
 		/** A pack is being installed: a start would pull a half-written profile. */
@@ -36,6 +42,9 @@
 		onstop: () => void;
 		/** Keep this session up for this many seconds after the last player leaves. */
 		onkeep: (seconds: number) => void;
+		/** Rent at this absolute instant, held up this many seconds afterwards. */
+		onplan: (at: string, seconds: number) => void;
+		oncancel: () => void;
 	} = $props();
 
 	const s = $derived(o.status);
@@ -113,6 +122,70 @@
 		}
 	});
 	const ask = $derived(hours * 3600);
+
+	// The planned start's draft. The daemon is only ever sent an absolute instant,
+	// so nothing here has to agree with the daemon's clock or its time zone: "4pm"
+	// means the 4pm on this phone, and the browser is the thing that knows it.
+	const HALF_HOUR = 30 * 60 * 1000;
+
+	/** The earliest rent worth planning: half an hour out, rounded up to the half
+	 *  hour. Rounded rather than stepped, so 16:30 offers 17:00 and not 17:30. */
+	function earliest(ms: number): Date {
+		const d = new Date(ms + HALF_HOUR);
+		d.setSeconds(0, 0);
+		const m = d.getMinutes();
+		if (m % 30 !== 0) d.setMinutes(m + (30 - (m % 30)));
+		return d;
+	}
+
+	/** The latest: the end of tomorrow. A week of half hours is a calendar, and a
+	 *  calendar is not what was asked for — the shell plans any instant it likes. */
+	function latest(ms: number): Date {
+		const d = new Date(ms);
+		d.setDate(d.getDate() + 2);
+		d.setHours(23, 30, 0, 0);
+		return d;
+	}
+
+	let draft = $state(earliest(Date.now()));
+	// Zero is the usual idle clock, which is what a plain "start at four" means.
+	let planHold = $state(0);
+
+	function stepDraft(minutes: number) {
+		const floor = earliest(Date.now()).getTime();
+		const ceil = latest(Date.now()).getTime();
+		draft = new Date(Math.min(ceil, Math.max(floor, draft.getTime() + minutes * 60_000)));
+	}
+
+	function setDay(offset: number) {
+		const base = new Date();
+		base.setDate(base.getDate() + offset);
+		base.setHours(draft.getHours(), draft.getMinutes(), 0, 0);
+		const floor = earliest(Date.now());
+		draft = base.getTime() < floor.getTime() ? floor : base;
+	}
+
+	// A page left open overnight must not offer yesterday. The floor moves with the
+	// clock, and the draft follows rather than sitting in the past behind a button
+	// that would be refused.
+	$effect(() => {
+		const floor = earliest(now).getTime();
+		if (draft.getTime() < floor) draft = new Date(floor);
+	});
+
+	const draftClock = $derived(clock(draft.toISOString()));
+	const dayOffset = $derived(
+		Math.round(
+			(new Date(draft).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000
+		)
+	);
+	const atFloor = $derived(draft.getTime() <= earliest(now).getTime());
+	const atCeil = $derived(draft.getTime() >= latest(now).getTime());
+	const planCapHours = $derived(Math.max(1, Math.round(ext.capSeconds / 3600)));
+	// How long until the planned rent, so "16:00" also reads as "in 2h 10m".
+	const planIn = $derived(
+		o.schedule ? Math.round((new Date(o.schedule.at).getTime() - now) / 1000) : 0
+	);
 </script>
 
 <section class="hero {s.state.toLowerCase()}" aria-labelledby="hero-title">
@@ -313,6 +386,92 @@
 
 	{#if planNote}
 		<p class="plannote" role="status">{planNote}</p>
+	{/if}
+
+	{#if o.schedule}
+		<div class="keep" data-held="true">
+			<div class="keep-copy">
+				<span class="keep-title"><CalendarClock aria-hidden="true" />Planned start</span>
+				<span class="keep-hint">
+					<strong>{clock(o.schedule.at)}</strong>
+					{#if planIn > 0}<span class="num"> — in {duration(planIn)}</span>{/if}, then held up
+					{o.schedule.holdSeconds > 0
+						? duration(o.schedule.holdSeconds) + ' after the last player leaves'
+						: 'on the usual ' + duration(usual) + ' clock'}.
+				</span>
+			</div>
+			<button
+				class="btn quiet small"
+				onclick={oncancel}
+				disabled={pending !== null}
+				aria-busy={pending === 'unschedule'}
+			>
+				{pending === 'unschedule' ? 'Cancelling…' : 'Cancel'}
+			</button>
+		</div>
+	{/if}
+
+	{#if canStart}
+		<div class="keep later" data-held="false">
+			<div class="keep-copy">
+				<span class="keep-title"><CalendarClock aria-hidden="true" />Start later</span>
+				<span class="keep-hint">
+					Rents the server at this time, whether or not anyone is awake to press Start.
+				</span>
+			</div>
+			<div class="picker">
+				<div class="seg" role="group" aria-label="Which day">
+					<button type="button" class:on={dayOffset === 0} onclick={() => setDay(0)}>Today</button>
+					<button type="button" class:on={dayOffset !== 0} onclick={() => setDay(1)}>Tomorrow</button>
+				</div>
+				<div class="stepper" role="group" aria-label="Time to start">
+					<button
+						type="button"
+						aria-label="Half an hour earlier"
+						disabled={atFloor}
+						onclick={() => stepDraft(-30)}>−</button
+					>
+					<output class="num" aria-live="polite">{draftClock}</output>
+					<button
+						type="button"
+						aria-label="Half an hour later"
+						disabled={atCeil}
+						onclick={() => stepDraft(30)}>+</button
+					>
+				</div>
+				<div class="stepper" role="group" aria-label="Hours to keep the server up after the last player leaves">
+					<button
+						type="button"
+						aria-label="An hour less"
+						disabled={planHold <= 0 || pending !== null}
+						onclick={() => (planHold = Math.max(0, planHold - 1))}>−</button
+					>
+					<output class="num" aria-live="polite">{planHold === 0 ? 'usual' : planHold + 'h'}</output>
+					<button
+						type="button"
+						aria-label="An hour more"
+						disabled={planHold >= planCapHours || pending !== null}
+						onclick={() => (planHold = Math.min(planCapHours, planHold + 1))}>+</button
+					>
+				</div>
+				<button
+					class="btn primary small"
+					onclick={() => onplan(draft.toISOString(), planHold * 3600)}
+					disabled={pending !== null || installing}
+					aria-busy={pending === 'schedule'}
+				>
+					{pending === 'schedule' ? 'Planning…' : 'Plan the start'}
+				</button>
+			</div>
+			<p class="keep-hint">
+				{#if planHold === 0}
+					Then {duration(usual)} after the last player leaves. Raise the hours if somebody may
+					be late.
+				{:else}
+					Then {planHold}h after the last player leaves, instead of {duration(usual)}.
+				{/if}
+			</p>
+		</div>
 	{/if}
 
 	{#if ['RUNNING', 'IDLE'].includes(s.state)}
@@ -619,6 +778,46 @@
 		font-variant-numeric: tabular-nums;
 		border-left: 1px solid var(--line-soft);
 		border-right: 1px solid var(--line-soft);
+	}
+	/* The planner shares the keep-it-up block: a quiet aside under the one
+	   primary action, with the same 44px targets. */
+	.later {
+		flex-direction: column;
+		align-items: stretch;
+		background: transparent;
+	}
+	.later .keep-copy {
+		margin-right: 0;
+	}
+	.picker {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.6rem;
+	}
+	.seg {
+		display: inline-flex;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		overflow: hidden;
+		background: var(--bg-glow);
+	}
+	.seg button {
+		min-height: 44px;
+		padding: 0 0.8rem;
+		border: 0;
+		background: transparent;
+		color: var(--dim);
+		font: inherit;
+		font-size: 0.85rem;
+	}
+	.seg button + button {
+		border-left: 1px solid var(--line);
+	}
+	.seg button.on {
+		background: color-mix(in srgb, var(--moss) 14%, transparent);
+		color: var(--text);
+		font-weight: 600;
 	}
 	.facts {
 		display: flex;

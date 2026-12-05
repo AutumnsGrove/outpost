@@ -92,6 +92,16 @@ export interface Plan {
 	known: boolean;
 }
 
+/** A planned start: when to rent, and how long the session is then held up. */
+export interface Schedule {
+	/** The instant to rent, as an absolute RFC3339 timestamp. */
+	at: string;
+	/** The hold that rides along with the start; 0 is the usual idle clock. */
+	holdSeconds: number;
+	/** The longest hold a plan may carry, from `server.max_extend`. */
+	capSeconds: number;
+}
+
 /** This session's hold: what the hero's keep-it-up control shows and may ask for. */
 export interface Extend {
 	/** The hold, in seconds. Zero means the configured idle clock. */
@@ -105,6 +115,8 @@ export interface Extend {
 export interface Overview {
 	status: Status;
 	extend: Extend;
+	/** The pending planned start, absent when there is none. */
+	schedule?: Schedule;
 	health: Health;
 	events: Event[];
 	sessions: Session[];
@@ -258,7 +270,7 @@ export interface MinecraftRow {
 	booted: boolean;
 }
 
-export type ActionKind = 'start' | 'stop' | 'update' | 'extend';
+export type ActionKind = 'start' | 'stop' | 'update' | 'extend' | 'schedule' | 'unschedule';
 export type PlayerAction = 'add' | 'remove' | 'op' | 'deop';
 
 async function json<T>(res: Response): Promise<T> {
@@ -294,6 +306,15 @@ export const act = (action: ActionKind, token: string, type = '') =>
  *  way back to the configured clock, and it is the same button. */
 export const keepUp = (seconds: number, token: string) =>
 	post<{ message?: string }>('/api/action', { action: 'extend', seconds, token });
+
+/** Plans a start at `at` (an absolute instant), with `seconds` as the hold. The
+ *  browser is the one that knows the reader's time zone, so it sends an instant
+ *  and never a bare clock time. */
+export const planStart = (at: string, seconds: number, token: string) =>
+	post<{ message?: string }>('/api/action', { action: 'schedule', at, seconds, token });
+
+export const cancelPlan = (token: string) =>
+	post<{ message?: string }>('/api/action', { action: 'unschedule', token });
 
 export const sendConsole = (command: string, token: string) =>
 	post<{ output: string; truncated: boolean }>('/api/console', { command, token });

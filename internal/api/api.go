@@ -251,7 +251,12 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, raw []byte) {
 		// Seconds is what the extend button asks for, and zero means "back to the
 		// usual clock". A number of seconds rather than "6h" because the stepper
 		// already counts in hours and a duration string would only be parsed back.
+		// A planned start carries it as its hold.
 		Seconds int64 `json:"seconds"`
+		// At is when a planned start should rent, as an absolute RFC3339 instant.
+		// Absolute and not "16:00" on purpose: the browser knows the reader's time
+		// zone and the daemon does not, and the daemon must not guess at one.
+		At string `json:"at"`
 	}
 	_ = json.Unmarshal(raw, &body)
 
@@ -295,6 +300,35 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, raw []byte) {
 
 	case "update":
 		s.updateFromPage(ctx, w)
+
+	case "schedule":
+		at, err := time.Parse(time.RFC3339, body.At)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "that is not a time this daemon can read; it wants an absolute RFC3339 instant",
+			})
+			return
+		}
+		hold := time.Duration(body.Seconds) * time.Second
+		if err := s.orch.ScheduleStart(ctx, at, hold); err != nil {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		// The clock time is the page's to render, for the same reason the extend
+		// reply stays in durations: the daemon's idea of a time zone is not the
+		// reader's, and "starts at 16:00" must mean the 16:00 in the room.
+		message := "planned a start"
+		if hold > 0 {
+			message += ", kept up " + shortDuration(hold) + " after the last player leaves"
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"message": message})
+
+	case "unschedule":
+		if err := s.orch.CancelSchedule(ctx); err != nil {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"message": "the planned start is cancelled"})
 
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown action"})

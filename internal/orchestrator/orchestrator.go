@@ -194,6 +194,21 @@ func (o *Orchestrator) rconFailureLimit() int {
 	return maxRCONFailures
 }
 
+// clippedHold is the hold a rent is allowed to carry, clipped to server.max_extend
+// rather than refused: the config may have moved since a plan was made, and a
+// server that comes up on the usual clock beats a planned start that does not come
+// up at all because a number in it was too large.
+func (o *Orchestrator) clippedHold(hold time.Duration) time.Duration {
+	if hold <= 0 {
+		return 0
+	}
+	if cap := o.extendCap(); hold > cap {
+		o.log.Warn("hold is longer than max_extend; clipping", "asked", hold, "cap", cap)
+		return cap
+	}
+	return hold
+}
+
 // extendCap is the ceiling on one deliberate extension, tolerating a config
 // built without defaults the same way rconFailureLimit does.
 func (o *Orchestrator) extendCap() time.Duration {
@@ -415,12 +430,6 @@ func (o *Orchestrator) Start(ctx context.Context, region, serverType string) (st
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
-	// A browser tab closed between "Hetzner accepted the order" and "Hetzner
-	// answered" must not cancel the call that records the server. Renting runs
-	// to completion on its own clock; the request that asked for it only waits.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-	defer cancel()
-
 	release, ok, err := o.store.TryLock()
 	if err != nil {
 		return store.ServerState{}, err
@@ -429,6 +438,23 @@ func (o *Orchestrator) Start(ctx context.Context, region, serverType string) (st
 		return store.ServerState{}, fmt.Errorf("another outpost process is busy; try again")
 	}
 	defer release()
+
+	return o.startLocked(ctx, region, serverType, 0)
+}
+
+// startLocked is Start's body, for callers that already hold both locks.
+//
+// Tick is one: a planned start fires from inside a pass, and asking for the
+// locks it is holding would deadlock against itself. The hold rides along
+// because it is part of the same rent — the row is written once, with the hold
+// on it, so a tick cannot land between "rented" and "held" and start the usual
+// clock.
+func (o *Orchestrator) startLocked(ctx context.Context, region, serverType string, hold time.Duration) (store.ServerState, error) {
+	// A browser tab closed between "Hetzner accepted the order" and "Hetzner
+	// answered" must not cancel the call that records the server. Renting runs
+	// to completion on its own clock; the request that asked for it only waits.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
 
 	st, err := o.store.GetState()
 	if err != nil {
@@ -527,16 +553,20 @@ func (o *Orchestrator) Start(ctx context.Context, region, serverType string) (st
 		return st, err
 	}
 
+	hold = o.clippedHold(hold)
+	holdSec := int64(hold.Seconds())
+
 	st = store.ServerState{
-		State:        store.Provisioning,
-		VPSID:        fmt.Sprint(srv.ID),
-		VPSIP:        srv.PublicNet.IPv4.IP,
-		TailnetHost:  hostname,
-		Region:       region,
-		ServerType:   rentedType,
-		RCONPassword: password,
-		Profile:      profile,
-		StartedAt:    o.now(),
+		State:            store.Provisioning,
+		VPSID:            fmt.Sprint(srv.ID),
+		VPSIP:            srv.PublicNet.IPv4.IP,
+		TailnetHost:      hostname,
+		Region:           region,
+		ServerType:       rentedType,
+		RCONPassword:     password,
+		Profile:          profile,
+		StartedAt:        o.now(),
+		IdleExtensionSec: holdSec,
 	}
 	if err := o.store.SetState(st); err != nil {
 		// The server exists and we cannot record it. Say so loudly: this is the
@@ -564,7 +594,12 @@ func (o *Orchestrator) Start(ctx context.Context, region, serverType string) (st
 		return st, err
 	}
 	_ = o.store.MetaSet(metaServerType, rentedType)
-	_ = o.store.Log("start", "rented %s in %s (%s, %.4f EUR/h)", hostname, reg.Location, rentedType, rate)
+	if holdSec > 0 {
+		_ = o.store.Log("start", "rented %s in %s (%s, %.4f EUR/h), kept up %s after the last player leaves",
+			hostname, reg.Location, rentedType, rate, round(hold))
+	} else {
+		_ = o.store.Log("start", "rented %s in %s (%s, %.4f EUR/h)", hostname, reg.Location, rentedType, rate)
+	}
 
 	return st, nil
 }
@@ -676,6 +711,13 @@ func (o *Orchestrator) Extend(ctx context.Context, d time.Duration) error {
 	}
 	defer unlock()
 
+	return o.extendLocked(ctx, d)
+}
+
+// extendLocked is Extend's body, for the callers that already hold both locks.
+// Tick uses it when a planned start finds the server already up: the plan's hold
+// is the part of it that still matters.
+func (o *Orchestrator) extendLocked(ctx context.Context, d time.Duration) error {
 	st, err := o.store.GetState()
 	if err != nil {
 		return err
@@ -720,6 +762,250 @@ func round(d time.Duration) time.Duration {
 		return d.Round(time.Minute)
 	}
 	return d.Round(time.Second)
+}
+
+// A planned start: rent at a clock time, and hold the session up afterwards.
+//
+// It lives in the meta table rather than on server_state because a plan outlives
+// a session: Reset wipes the row at shutdown, and a start planned for tomorrow
+// evening must not be erased by tonight's save. It is one plan, not a calendar —
+// the second one replaces the first — because the thing being planned is the one
+// server Outpost has.
+const (
+	metaScheduleAt   = "schedule_at"
+	metaScheduleHold = "schedule_hold"
+)
+
+// scheduleStamp is how a message names the planned hour. UTC is spelled out
+// because the reader's clock is not the daemon's, and a bare "16:00" in a log line
+// would be a guess about which one is meant.
+const scheduleStamp = "Mon 02 Jan 15:04 MST"
+
+// scheduleGrace is how late a planned start may be honoured.
+//
+// A tick that lands a minute or an hour after the hour still rents, because that
+// covers a daemon restart, an image update or a tick that was busy saving a
+// world. Beyond it the moment has passed: renting four hours late is a surprise,
+// not the thing that was planned, and the plan says so instead of acting.
+const scheduleGrace = time.Hour
+
+// Schedule is a pending planned start, as the page and the shell both show it.
+type Schedule struct {
+	// At is the instant to rent, in UTC.
+	At time.Time `json:"at"`
+	// HoldSeconds is how long the session then survives with nobody on it. Zero
+	// is the configured idle clock.
+	HoldSeconds int64 `json:"holdSeconds"`
+	// CapSeconds is the longest hold a plan may carry, from server.max_extend.
+	CapSeconds int64 `json:"capSeconds"`
+}
+
+// ScheduleInfo is the pending planned start. The bool is false when there is
+// none, and the error is only for a plan that cannot be read back.
+func (o *Orchestrator) ScheduleInfo() (Schedule, bool, error) {
+	at, err := o.store.MetaGet(metaScheduleAt)
+	if err != nil {
+		return Schedule{}, false, err
+	}
+	if at == "" {
+		return Schedule{}, false, nil
+	}
+	when, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return Schedule{}, false, fmt.Errorf("read the planned start: %w", err)
+	}
+	hold, err := o.store.MetaInt(metaScheduleHold)
+	if err != nil {
+		return Schedule{}, false, err
+	}
+	return Schedule{
+		At:          when,
+		HoldSeconds: int64(hold),
+		CapSeconds:  int64(o.extendCap().Seconds()),
+	}, true, nil
+}
+
+// canRent is the rentability rule startLocked spells out in full: rentable when
+// nothing is up, and not when ERROR still has a server billing with an unsaved
+// world on it.
+func canRent(st store.ServerState) bool {
+	return st.State == store.Offline || (st.State == store.Error && st.VPSID == "")
+}
+
+// ScheduleStart plans a rent at at, with the session held up for hold afterwards.
+//
+// The hold is part of the plan because of what a plan is for: the server comes up
+// at the hour somebody said they would join, and the usual thirty-minute idle
+// clock is shorter than the difference between "five" and "six".
+//
+// It is allowed while a session is live, and that is not a special case: a plan
+// for tomorrow evening is made tonight, and a server that happens to still be up
+// when the hour arrives is a plan that was met. Only ERROR with a server on it is
+// refused, because a world that has not been saved needs a human, not a calendar.
+func (o *Orchestrator) ScheduleStart(ctx context.Context, at time.Time, hold time.Duration) error {
+	unlock, err := o.lockForWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	st, err := o.store.GetState()
+	if err != nil {
+		return err
+	}
+	if st.State == store.Error && st.VPSID != "" {
+		return fmt.Errorf("a server is still running with an unsaved world (%s); run `outpost stop` to retry the save first", st.VPSID)
+	}
+	if !at.After(o.now()) {
+		return fmt.Errorf("%s has already passed", at.UTC().Format(scheduleStamp))
+	}
+	if hold < 0 {
+		return fmt.Errorf("a hold cannot be negative")
+	}
+	if cap := o.extendCap(); hold > cap {
+		return fmt.Errorf("the longest a session can be kept up is %s; asked for %s", round(cap), round(hold))
+	}
+
+	if err := o.store.MetaSet(metaScheduleAt, at.UTC().Format(time.RFC3339)); err != nil {
+		return err
+	}
+	if err := o.store.MetaSet(metaScheduleHold, fmt.Sprint(int64(hold.Seconds()))); err != nil {
+		return err
+	}
+	_ = o.store.Log("schedule", "start planned for %s%s", at.UTC().Format(scheduleStamp), holdNote(hold))
+	return nil
+}
+
+// CancelSchedule drops the pending planned start. It is the page's Cancel and
+// `outpost schedule off`, and it is idempotent enough to be safe on a stale page.
+func (o *Orchestrator) CancelSchedule(ctx context.Context) error {
+	unlock, err := o.lockForWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	// Read the raw value rather than ScheduleInfo: a plan that cannot be parsed is
+	// the one that most needs cancelling, and refusing to clear it would leave hand
+	// editing SQLite as the only cure.
+	at, err := o.store.MetaGet(metaScheduleAt)
+	if err != nil {
+		return err
+	}
+	if at == "" {
+		return fmt.Errorf("there is no planned start to cancel")
+	}
+	o.clearSchedule()
+	if when, perr := time.Parse(time.RFC3339, at); perr == nil {
+		_ = o.store.Log("schedule", "planned start for %s cancelled", when.UTC().Format(scheduleStamp))
+	} else {
+		_ = o.store.Log("schedule", "cancelled a planned start that could not be read back (%v)", perr)
+	}
+	return nil
+}
+
+// clearSchedule forgets a plan. Callers hold the locks; a failed write is not
+// worth failing the pass over, because the next one reads it again and the
+// missed-start path clears it anyway.
+func (o *Orchestrator) clearSchedule() {
+	_ = o.store.MetaSet(metaScheduleAt, "")
+	_ = o.store.MetaSet(metaScheduleHold, "0")
+}
+
+// holdNote is the tail of a message that mentions a hold, empty when there is none.
+func holdNote(hold time.Duration) string {
+	if hold <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(", kept up %s after the last player leaves", round(hold))
+}
+
+// tickSchedule fires a pending planned start.
+//
+// It runs before the state switch because OFFLINE is the one state nothing else
+// in Tick moves. handled=true means the pass is done: a start has just written
+// PROVISIONING, and there is nothing to reconcile on top of that.
+func (o *Orchestrator) tickSchedule(ctx context.Context, st store.ServerState) (handled bool, err error) {
+	due, ok, err := o.ScheduleInfo()
+	if err != nil {
+		// A plan this build cannot read back must not stop the state machine. Tick
+		// returns here, before the switch, so propagating the error would leave a
+		// rented server reconciling never again — no idle shutdown, no world save —
+		// which is the worst failure this daemon has. A value it cannot parse is a
+		// plan it forgets, and this pass reconciles normally.
+		o.clearSchedule()
+		_ = o.store.Log("error", "forgot a planned start that could not be read back: %v", err)
+		return false, nil
+	}
+	if !ok {
+		return false, nil
+	}
+	now := o.now()
+	if now.Before(due.At) {
+		return false, nil
+	}
+	stamp := due.At.UTC().Format(scheduleStamp)
+	if now.After(due.At.Add(scheduleGrace)) {
+		o.clearSchedule()
+		_ = o.store.Log("schedule", "the planned start for %s was missed: more than %s late, so nothing was rented",
+			stamp, round(scheduleGrace))
+		return true, nil
+	}
+
+	// The config may have moved since the plan was made; every use below is of the
+	// clipped value, so the message and the row agree.
+	hold := o.clippedHold(time.Duration(due.HoldSeconds) * time.Second)
+
+	switch st.State {
+	case store.Provisioning:
+		// A rent is already in flight — a manual Start pressed a minute before the
+		// hour, or a planned one — so the start is met. The hold is not: it belongs
+		// to whoever rented, and the person who made this plan is the one who is
+		// asleep. So it is written the way startLocked writes it, into the row the
+		// provisioning pass carries forward.
+		if hold > 0 {
+			st.IdleExtensionSec = int64(hold.Seconds())
+			if err := o.store.SetState(st); err != nil {
+				return true, err
+			}
+		}
+		o.clearSchedule()
+		_ = o.store.Log("schedule", "the planned start for %s was not needed: a server was already coming up%s",
+			stamp, holdNote(hold))
+		return true, nil
+	case store.Running, store.Idle:
+		// The plan asked for a server at this hour and there is one, which is the
+		// whole of what it asked for. The hold is the other half and still applies:
+		// it is why the plan was made, and the person who made it may be asleep.
+		if hold > 0 {
+			if err := o.extendLocked(ctx, hold); err != nil {
+				_ = o.store.Log("schedule", "the server was already %s at the planned time; the %s hold was not applied: %v",
+					st.State, round(hold), err)
+			}
+		}
+		o.clearSchedule()
+		_ = o.store.Log("schedule", "the planned start for %s was not needed: the server was already %s", stamp, st.State)
+		return true, nil
+	case store.Terminating:
+		// On its way out. The next pass is OFFLINE, and the plan can rent then.
+		return false, nil
+	}
+
+	if !canRent(st) {
+		o.clearSchedule()
+		_ = o.store.Log("schedule", "the planned start for %s did not run: the server is %s and needs a human", stamp, st.State)
+		return true, nil
+	}
+
+	// The plan is spent either way. A failed rent that stayed on the books would
+	// retry every twenty seconds until the grace window ran out, which is a coin
+	// flip on somebody's bill rather than a thing that was asked for.
+	o.clearSchedule()
+	_ = o.store.Log("schedule", "planned start: renting now%s", holdNote(hold))
+	if _, err := o.startLocked(ctx, o.DefaultRegion(), "", hold); err != nil {
+		_ = o.store.Log("error", "the planned start for %s failed: %v", stamp, err)
+	}
+	return true, nil
 }
 
 // Stop asks for a graceful shutdown. Tick does the work.
@@ -774,6 +1060,14 @@ func (o *Orchestrator) Tick(ctx context.Context) error {
 	st, err := o.store.GetState()
 	if err != nil {
 		return err
+	}
+
+	// A planned start comes first: it is the one thing that moves a server out of
+	// OFFLINE, and the switch below has nothing to do there.
+	if fired, err := o.tickSchedule(ctx, st); err != nil {
+		return err
+	} else if fired {
+		return nil
 	}
 
 	switch st.State {

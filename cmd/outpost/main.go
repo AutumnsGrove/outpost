@@ -78,6 +78,7 @@ func rootCmd() *cobra.Command {
 	root.AddCommand(
 		a.serveCmd(),
 		a.startCmd(),
+		a.scheduleCmd(),
 		a.stopCmd(),
 		a.extendCmd(),
 		a.statusCmd(),
@@ -333,6 +334,116 @@ func (a *app) extendCmd() *cobra.Command {
 	}
 }
 
+// scheduleCmd plans a start, and cancels one.
+//
+// It exists for the same reason extend does: the page's control is for the hour
+// you are at the page, and the whole point of a plan is that you will not be.
+func (a *app) scheduleCmd() *cobra.Command {
+	var keep string
+
+	cmd := &cobra.Command{
+		Use:   "schedule <when|off>",
+		Short: "Rent a server at a clock time, whether or not anyone is awake",
+		Long: "Plans the next start. <when> is a clock time in this machine's zone (16:00,\n" +
+			"today if it is still ahead and tomorrow if not), a date and time\n" +
+			"(2026-12-06T16:00), or an offset from now (+90m). `off` cancels.\n" +
+			"--keep holds the session up that long after the last player leaves, which is\n" +
+			"the point of planning a start for somebody who may join late.",
+		Args: cobra.ExactArgs(1),
+		// No credentials: a plan is a row in SQLite, and the rent that reads it is
+		// Tick's job (or `outpost start`'s). Planning works on a box with nothing
+		// exported yet, the same way `status` and `extend` do.
+		RunE: func(cmd *cobra.Command, args []string) error {
+			defer a.store.Close()
+
+			switch strings.ToLower(args[0]) {
+			case "off", "none", "cancel":
+				if err := a.orch.CancelSchedule(cmd.Context()); err != nil {
+					return err
+				}
+				fmt.Println("the planned start is cancelled")
+				return nil
+			}
+
+			hold, err := parseHold(keep)
+			if err != nil {
+				return err
+			}
+			at, err := parseWhen(args[0], time.Now())
+			if err != nil {
+				return err
+			}
+			if err := a.orch.ScheduleStart(cmd.Context(), at, hold); err != nil {
+				return err
+			}
+			fmt.Printf("planned: rent at %s", at.Local().Format("Mon 02 Jan 15:04"))
+			if hold > 0 {
+				fmt.Printf(", kept up %s after the last player leaves", hold.Round(time.Minute))
+			}
+			fmt.Println()
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&keep, "keep", "", "how long to keep the server up after the last player leaves (6h); empty is the usual clock")
+	return cmd
+}
+
+// parseWhen reads the shell's idea of "when" as one instant: a clock time, a
+// date and time, or an offset from now. The no-zone forms are in this machine's
+// zone, which is the only one the person typing them can mean.
+func parseWhen(arg string, now time.Time) (time.Time, error) {
+	arg = strings.TrimSpace(arg)
+	if strings.HasPrefix(arg, "+") {
+		d, err := time.ParseDuration(arg[1:])
+		if err != nil {
+			return time.Time{}, fmt.Errorf("read %q as a duration: %w (try +90m, or 16:00)", arg, err)
+		}
+		return now.Add(d), nil
+	}
+	if d, err := time.ParseDuration(arg); err == nil {
+		return now.Add(d), nil
+	}
+	for _, layout := range []string{"2006-01-02T15:04", "2006-01-02 15:04", "2006-01-02T15:04:05"} {
+		if at, err := time.ParseInLocation(layout, arg, time.Local); err == nil {
+			return at, nil
+		}
+	}
+	if at, err := time.Parse(time.RFC3339, arg); err == nil {
+		return at, nil
+	}
+	// A clock time means the next time that clock reads: today when it is still
+	// ahead, tomorrow when it is not. "Start it at 4" said at 6pm is tomorrow,
+	// and a schedule in the past is only ever a mistake.
+	for _, layout := range []string{"15:04", "15:04:05"} {
+		clock, err := time.ParseInLocation(layout, arg, time.Local)
+		if err != nil {
+			continue
+		}
+		at := time.Date(now.Year(), now.Month(), now.Day(), clock.Hour(), clock.Minute(), clock.Second(), 0, time.Local)
+		if !at.After(now) {
+			at = at.AddDate(0, 0, 1)
+		}
+		return at, nil
+	}
+	return time.Time{}, fmt.Errorf("read %q as a time: try 16:00, 2026-12-06T16:00, or +90m", arg)
+}
+
+// parseHold reads --keep. Empty is the configured idle clock, which is zero.
+func parseHold(s string) (time.Duration, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, fmt.Errorf("read --keep %q as a duration: %w (try 6h)", s, err)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("--keep cannot be negative")
+	}
+	return d, nil
+}
+
 func (a *app) statusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
@@ -370,6 +481,13 @@ func (a *app) statusCmd() *cobra.Command {
 				if ext.Until != "" {
 					fmt.Printf("until       %s\n", ext.Until)
 				}
+			}
+			if plan, ok, err := a.orch.ScheduleInfo(); err == nil && ok {
+				fmt.Printf("planned     start at %s", plan.At.Local().Format("Mon 02 Jan 15:04"))
+				if plan.HoldSeconds > 0 {
+					fmt.Printf(", kept up %s", (time.Duration(plan.HoldSeconds) * time.Second).Round(time.Minute))
+				}
+				fmt.Println()
 			}
 			if st.LastError != "" {
 				fmt.Printf("last error  %s\n", st.LastError)

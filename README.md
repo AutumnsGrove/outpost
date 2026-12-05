@@ -94,6 +94,12 @@ due in the afternoon — the hero has a **keep it up** stepper: pick the hours, 
 once, and this session stays up that long after the last player leaves. The next
 start is back to thirty minutes; the hold is session state and is wiped with it.
 
+For the hours nobody is at the page, **start later** plans the next rent: pick a
+day and a time (half-hour steps), optionally the same hours to keep it up
+afterwards, and the daemon rents at that time by itself. The plan is one instant
+in the future, not a cron entry, and it is spent — or reported as missed, if the
+daemon was not running within the hour — once it fires.
+
 ## Commands
 
 ```bash
@@ -110,6 +116,7 @@ outpost pack delete <id>   # remove a profile: its world, backups and files
 outpost start [region]   # rent a server (default region: eu; --type for the plan)
 outpost stop             # save the world, delete the server
 outpost extend 6h        # keep this session up 6h after the last player leaves (off for usual)
+outpost schedule 16:00   # rent at 4pm (--keep 3h to hold it up afterwards; `off` cancels)
 outpost status           # what it is doing, and what it has cost
 outpost update           # ask the host watcher for the newest image — see "Deploying"
 outpost tick             # one reconcile pass, for cron

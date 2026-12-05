@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Component } from 'svelte';
 	import Ban from '@lucide/svelte/icons/ban';
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Check from '@lucide/svelte/icons/check';
 	import Circle from '@lucide/svelte/icons/circle';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
@@ -46,6 +47,7 @@
 		idle: Moon,
 		'idle-limit': TimerOff,
 		extend: Timer,
+		schedule: CalendarClock,
 		empty: UserX,
 		resume: UserCheck,
 		player: UserRound,
