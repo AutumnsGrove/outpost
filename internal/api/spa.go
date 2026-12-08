@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"outpost/web"
+	"github.com/autumnsgrove/outpost/web"
 )
 
 // spaHandler serves the embedded SvelteKit build, falling back to index.html

@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"outpost/internal/hetzner"
-	"outpost/internal/orchestrator"
-	"outpost/internal/roster"
-	"outpost/internal/store"
-	"outpost/internal/updatesignal"
+	"github.com/autumnsgrove/outpost/internal/hetzner"
+	"github.com/autumnsgrove/outpost/internal/orchestrator"
+	"github.com/autumnsgrove/outpost/internal/roster"
+	"github.com/autumnsgrove/outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/updatesignal"
 )
 
 // The DTOs exist because store's types carry no JSON tags: encoded directly they
@@ -175,7 +175,7 @@ func backupDTOs(in []store.Backup) []backupDTO {
 // own stamp, which `go build` inside a git checkout adds for free — and the
 // Potato builds inside one. "Did my update land?" then needs no ldflags.
 // buildVersion is the commit the image was built from, injected by the image build
-// (`-ldflags -X outpost/internal/api.buildVersion=<sha>`).
+// (`-ldflags -X github.com/autumnsgrove/outpost/internal/api.buildVersion=<sha>`).
 //
 // debug.ReadBuildInfo below reads Go's VCS stamping, which is what a host build
 // gets from its own checkout — and what a container build cannot get, because the

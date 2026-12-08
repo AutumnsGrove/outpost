@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"outpost/internal/config"
-	"outpost/internal/hetzner"
-	"outpost/internal/trash"
+	"github.com/autumnsgrove/outpost/internal/config"
+	"github.com/autumnsgrove/outpost/internal/hetzner"
+	"github.com/autumnsgrove/outpost/internal/trash"
 )
 
 // worldKeys are one profile's world and its pack marker. publish reads both and

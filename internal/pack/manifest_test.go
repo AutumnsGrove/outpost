@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/publish"
 )
 
 func manifest() Manifest {

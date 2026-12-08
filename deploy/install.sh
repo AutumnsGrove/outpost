@@ -238,7 +238,7 @@ if [ "$DRY" -eq 0 ]; then
 	sleep 5
 	printf '  %-34s' "outpost-update.path active:"; systemctl is-active outpost-update.path || true
 	printf '  %-34s' "outpost-tick.timer active:"; systemctl is-active outpost-tick.timer || true
-	printf '  %-34s' "the daemon answers /health:"; curl -fsS --max-time 5 "http://127.0.0.1:$PORT/health" || echo "not yet (give it a few seconds)"
+	printf '  %-34s' "the daemon answers /healthz:"; curl -fsS --max-time 5 "http://127.0.0.1:$PORT/healthz" || echo "not yet (give it a few seconds)"
 	printf '  %-34s' "the container is healthy:"; docker inspect --format '{{.State.Health.Status}}' "$(cd "$INSTALL_DIR" && docker compose ps -q outpost)" 2>/dev/null || echo "unknown"
 	printf '  %-34s' "the wrapper works:"; outpost status 2>&1 | head -1 || true
 	echo

@@ -103,7 +103,7 @@ env_get() { # <NAME> <default>
 TAG="$(env_get OUTPOST_UPDATE_TAG "$DEFAULT_TAG")"
 PORT="$(env_get OUTPOST_PORT "8896")"
 # The daemon's bearer token, when one is set. /api/status is the only endpoint this
-# script touches that wants it, and /health does not, so an unset token is normal.
+# script touches that wants it, and /healthz does not, so an unset token is normal.
 TOKEN="$(env_get OUTPOST_TOKEN "")"
 
 set_pinned_image() {
@@ -354,7 +354,7 @@ if ! timeout 60 docker compose up -d --force-recreate --no-deps "$SERVICE" 2>&1 
 fi
 
 # `up` returning only means the container was told to start. The image's own health
-# check (the binary asking itself /health) says whether it is serving.
+# check (the binary asking itself /healthz) says whether it is serving.
 CONTAINER_ID="$(docker compose ps -q "$SERVICE" | head -1)"
 HEALTH="unknown"
 for _ in $(seq 1 "$HEALTH_POLLS"); do

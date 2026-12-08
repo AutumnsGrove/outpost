@@ -409,7 +409,7 @@ the same before its Go steps.
 
 The build is reproducible — `version.name` in `web/vite.config.ts` is a hash of
 `web/src`, not the `Date.now()` SvelteKit defaults to — which is what lets
-`.github/workflows/web.yml` build twice and diff, and what keeps image builds from
+`.github/workflows/ci.yml` build twice and diff, and what keeps image builds from
 minting new chunk names.
 
 Pure Go SQLite, no cgo, so both the cross-compile and the image build need no
@@ -420,7 +420,7 @@ toolchain gymnastics.
 The Potato runs a published image, not a build of the checkout. GitHub Actions
 builds `linux/amd64` and `linux/arm64` on every push to `main` and publishes
 `ghcr.io/autumnsgrove/outpost:latest` plus a short-SHA tag
-(`.github/workflows/docker.yml`); the box only ever pulls.
+(`.github/workflows/docker-publish.yml`); the box only ever pulls.
 
 ```bash
 # once, from a checkout of this repo on the Potato (e.g. ~/outpost)
@@ -481,7 +481,7 @@ The watcher:
 2. snapshots the database through the daemon (`outpost snapshot`, `VACUUM INTO`);
 3. resolves the newest digest, refuses an image reference of any other shape, pins
    it in `.env` and pulls;
-4. recreates the container and waits up to 120 seconds for its own `/health` check;
+4. recreates the container and waits up to 120 seconds for its own `/healthz` check;
 5. on failure, puts the previous digest back **and** restores the database snapshot;
 6. writes the outcome to `update-signal/result`, which the page shows, and removes
    the request on every exit path.

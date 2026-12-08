@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/store"
 )
 
 type execRecorder struct {

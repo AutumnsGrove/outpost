@@ -41,8 +41,8 @@ import (
 	"sort"
 	"strings"
 
-	"outpost/internal/config"
-	"outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/config"
+	"github.com/autumnsgrove/outpost/internal/r2"
 )
 
 // ErrNotFound is re-exported so a Store implementation can answer "no such key"

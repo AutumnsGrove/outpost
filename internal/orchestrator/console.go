@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"outpost/internal/rcon"
-	"outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/rcon"
+	"github.com/autumnsgrove/outpost/internal/store"
 )
 
 // Exec runs one RCON command and returns its output. Tests replace it.

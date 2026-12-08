@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/publish"
 )
 
 // zipBytes builds a .mrpack in memory: a manifest, an overrides tree and a

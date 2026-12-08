@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"outpost/internal/publish"
-	"outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/r2"
 )
 
 // publishCmd fills the asset bucket with the files a VPS boots from.
