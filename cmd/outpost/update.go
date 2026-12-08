@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"outpost/internal/store"
-	"outpost/internal/updatesignal"
+	"github.com/autumnsgrove/outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/updatesignal"
 )
 
 // updateCmd asks the host update watcher for the newest image.
@@ -29,7 +29,7 @@ func (a *app) updateCmd() *cobra.Command {
 		Short: "Ask the host update watcher for the newest image",
 		Long: "Writes the update request the host watcher watches, then returns. The watcher\\n" +
 			"pulls the newest published image by digest, recreates the container, checks it\\n" +
-			"answers /health, and rolls back if it does not. Watch it with `outpost status`\\n" +
+			"answers /healthz, and rolls back if it does not. Watch it with `outpost status`\\n" +
 			"or the page; the outcome is in the update mailbox's result file.",
 		Annotations: map[string]string{requiresCloud: "all"},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -52,7 +52,7 @@ func (a *app) updateCmd() *cobra.Command {
 				return err
 			}
 			fmt.Println("asked the update watcher for the newest image:", mailbox.Dir)
-			fmt.Println("it pulls, recreates the container and checks it answers /health; the outcome lands in", mailbox.Dir+"/result")
+			fmt.Println("it pulls, recreates the container and checks it answers /healthz; the outcome lands in", mailbox.Dir+"/result")
 			return nil
 		},
 	}

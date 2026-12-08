@@ -13,12 +13,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"outpost/internal/pack"
-	"outpost/internal/publish"
-	"outpost/internal/r2"
-	"outpost/internal/roster"
-	"outpost/internal/store"
-	"outpost/internal/trash"
+	"github.com/autumnsgrove/outpost/internal/pack"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/roster"
+	"github.com/autumnsgrove/outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/trash"
 )
 
 func (a *app) packCmd() *cobra.Command {

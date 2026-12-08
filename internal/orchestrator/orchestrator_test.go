@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"outpost/internal/config"
-	"outpost/internal/hetzner"
-	"outpost/internal/r2"
-	"outpost/internal/rcon"
-	"outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/config"
+	"github.com/autumnsgrove/outpost/internal/hetzner"
+	"github.com/autumnsgrove/outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/rcon"
+	"github.com/autumnsgrove/outpost/internal/store"
 )
 
 // --- fakes -----------------------------------------------------------------

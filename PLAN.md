@@ -724,7 +724,7 @@ pinned `version.name`, `make web-check`, a workflow whose only job was to prove 
 committed bundle matched the sources) is gone with the bundle.
 
 Dockerfile, `docker-compose.yml` at the repository root (Meridian's compose targets
-run in the project folder), `.github/workflows/docker.yml` publishing
+run in the project folder), `.github/workflows/docker-publish.yml` publishing
 `linux/amd64,linux/arm64` to ghcr, and `deploy/watcher/update.sh` on the host. The
 shape is Warbler's, deliberately: this box has one way to deploy a service and a
 second way is a second thing to remember at 1am.
@@ -751,7 +751,7 @@ before its Go steps, because it hits the same wall.
 **Updating is a mailbox, not a process.** The daemon writes `update-signal/requested`
 (the literal word `latest`, never a digest — it cannot name an image) and the host
 watcher does the rest: resolve the digest, refuse an image reference of any other
-shape, snapshot the database, pin, pull, recreate, poll `/health` for 120 seconds,
+shape, snapshot the database, pin, pull, recreate, poll `/healthz` for 120 seconds,
 and on failure put the previous digest back *and* restore the snapshot. `outpost
 update`, the page's button and Meridian all end in the same file, and the outcome
 comes back in `update-signal/result`, which the page shows. `internal/updater` is
@@ -807,7 +807,7 @@ mount, and a known_hosts question that has no good answer — is more moving par
 one command runner.
 
 Two small things the container needed and could not get from a shell: `outpost
-healthcheck` (the image's `HEALTHCHECK`, which asks its own `/health` — distroless
+healthcheck` (the image's `HEALTHCHECK`, which asks its own `/healthz` — distroless
 has no curl, and "the process is alive" is not the question the watcher asks before
 keeping a new image) and `outpost snapshot` (`VACUUM INTO`, because a `cp` of a
 WAL-mode database is not a consistent copy). The daemon's `WORKDIR` is `/data`, so
@@ -1419,3 +1419,34 @@ The screenshot at the top of this section is what "information" looks like when 
 is really a transcript: 1,846 characters in a phone-sized list, none of them the
 reason anything happened. The rule that comes out of it is 45's, one level down:
 a report is only worth having if it is right about *what* as well as *when*.
+
+### 53. Outpost joins the house shape (issue 71)
+
+The house project sheet (`homelab/docs/project-start.md`) found Outpost the furthest
+from the settled layout. Five changes, all mechanical, none of them behaviour.
+
+**`/healthz`, exactly two fields.** `/health` answered `outpost ok` as text; every
+sibling, Meridian's probe and `service-healthcheck.sh` ask `/healthz` for
+`{"status":"ok","version":"..."}`. The version is the same stamp the page shows
+(`buildInfo().Commit`). There is no `/health` alias: the `healthcheck` subcommand is
+the binary asking *itself*, so an image and its own probe always agree, and a rollback
+to an older image brings the older path with it. `/api/status` stays the rich one.
+
+**Module path `github.com/autumnsgrove/outpost`.** A bare `outpost` cannot be imported
+and renaming it later breaks every importer, so it was cheapest now. The Dockerfile's
+`-X .../internal/api.buildVersion` flag carries the path too; a stale one fails
+silently and the page would say `dev`, so it is in the same commit.
+
+**One `ci.yml`, one `docker-publish.yml`.** `go.yml` and `web.yml` became the `go` and
+`web` jobs of `ci.yml`, with no path filters (`web.yml` never had any; a filtered
+workflow that does not run leaves its check absent, not green). `docker.yml` was
+renamed. Nothing requires the old check names. Left undone, because the issue did not
+ask: pinning actions by SHA, SBOM and Trivy, moving `:latest` after a scan.
+
+**`LICENSE` (MIT), `SECURITY.md`, `docs/STANDARDS.md`, `docs/TESTING.md`.** Written from
+what the repo does, not copied from Sepia: no fuzzing and no linter beyond `vet`
+exist here, and the docs say so rather than claim them. No `STACK.md`: there are
+five direct dependencies, and the issue says only "if the count grows".
+
+The issue also names `deploy/meridian/tile.yaml` as the model for the others; that
+file is not in this repository.

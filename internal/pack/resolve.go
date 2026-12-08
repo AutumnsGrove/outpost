@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/publish"
 )
 
 // modrinthBase is the v2 API root. A variable so tests can point it at httptest.
@@ -24,7 +24,7 @@ var modrinthBase = "https://api.modrinth.com/v2"
 // megabytes, and a timeout tuned for JSON would cut it off mid-download.
 var httpClient = &http.Client{Timeout: 30 * time.Minute}
 
-const userAgent = "outpost/1 (github.com/AutumnsGrove/outpost)"
+const userAgent = "github.com/autumnsgrove/outpost/1 (github.com/AutumnsGrove/outpost)"
 
 // Project is what Modrinth knows about a pack.
 type Project struct {

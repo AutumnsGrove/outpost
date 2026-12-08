@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/publish"
 )
 
 // workers is how many files are in flight at once. Modrinth's API limit is

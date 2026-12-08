@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/r2"
 )
 
 // --- a pack on disk --------------------------------------------------------

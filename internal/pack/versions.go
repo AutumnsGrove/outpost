@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/publish"
 )
 
 // How many rows the picker shows. Modrinth keeps every version ever published —

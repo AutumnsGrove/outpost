@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
-	"outpost/internal/orchestrator"
-	"outpost/internal/pack"
-	"outpost/internal/roster"
-	"outpost/internal/store"
-	"outpost/internal/updatesignal"
+	"github.com/autumnsgrove/outpost/internal/orchestrator"
+	"github.com/autumnsgrove/outpost/internal/pack"
+	"github.com/autumnsgrove/outpost/internal/roster"
+	"github.com/autumnsgrove/outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/updatesignal"
 )
 
 // Server is the HTTP handler set.
@@ -94,7 +94,7 @@ func New(orch *orchestrator.Orchestrator, st *store.Store, opts Options) http.Ha
 	// every deep link.)
 	mux.Handle("/", spaHandler())
 
-	mux.HandleFunc("GET /health", s.health)
+	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /api/status", s.auth(s.status))
 	mux.HandleFunc("GET /api/overview", s.auth(s.overview))
 	mux.HandleFunc("POST /api/action", s.page(s.action))
@@ -219,9 +219,14 @@ func (s *Server) page(next func(w http.ResponseWriter, r *http.Request, raw []by
 	}
 }
 
-func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte("outpost ok\n"))
+// healthz is the house liveness probe: exactly {"status":"ok","version":"..."},
+// unauthenticated, the same shape every sibling service answers. Anything richer
+// belongs on /api/status, whose shape is a contract of its own.
+func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, struct {
+		Status  string `json:"status"`
+		Version string `json:"version"`
+	}{"ok", buildInfo().Commit})
 }
 
 // statusResponse is Status plus the button token. Embedding keeps every field

@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/r2"
 )
 
 const (

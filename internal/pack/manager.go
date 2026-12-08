@@ -19,9 +19,9 @@ import (
 	"sync"
 	"time"
 
-	"outpost/internal/config"
-	"outpost/internal/publish"
-	"outpost/internal/world"
+	"github.com/autumnsgrove/outpost/internal/config"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/world"
 )
 
 // ErrBusy is returned when an install or a preview is already running.

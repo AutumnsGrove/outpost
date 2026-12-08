@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/store"
 )
 
 // The daemon's whole view of a broken server is "RCON did not answer", and that is

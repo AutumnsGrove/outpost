@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"outpost/internal/publish"
-	"outpost/internal/r2"
-	"outpost/internal/trash"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/trash"
 )
 
 const (

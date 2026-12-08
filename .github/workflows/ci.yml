@@ -1,0 +1,107 @@
+name: ci
+
+# One workflow for everything that gates a merge: the Go side (`go`) and the
+# frontend's reproducibility check (`web`). They were `go.yml` and `web.yml`;
+# the house project sheet wants one `ci.yml`, and one file is also one place to
+# read what "green" means. Image publishing is separate (`docker-publish.yml`)
+# because it runs on main only and must never be cancelled mid-push.
+#
+# No path filters. `web.yml` never had any, and a filtered workflow that does not
+# run leaves its check absent rather than green, which is a trap the day someone
+# makes a check required.
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+# A newer push to the same ref makes the older run's answer worthless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Build, vet and test the Go side. The frontend step is not optional:
+  # web/embed.go unconditionally embeds `web/build` (`go:embed all:build`), and a
+  # checkout without it fails `go build ./...` outright rather than at runtime. So
+  # pnpm runs first, the same order the Dockerfile uses. A broken orchestrator
+  # would otherwise only be found on the potato, mid-session, which is the worst
+  # possible time.
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Enable pnpm
+        run: corepack enable
+      - name: Restore the pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: web-deps-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+          restore-keys: |
+            web-deps-${{ runner.os }}-
+      - name: Build the frontend the binary embeds
+        working-directory: web
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: go build
+        run: go build ./...
+      - name: go vet
+        run: go vet ./...
+      # -race, not plain: the daemon's output handling runs stdin/stdout copies on
+      # separate goroutines, and sharing one writer between them was a real race
+      # (and a real torn "SIZE=" line) rather than a theoretical one.
+      - name: go test
+        run: go test -race ./...
+
+  # The built frontend is not committed (PLAN 38), so there is no copy in git to
+  # diff. What is still worth checking is that two builds of one tree produce one
+  # result: `version.name` in web/vite.config.ts is a hash of `web/src` rather
+  # than SvelteKit's default `Date.now()`, which is what makes the client's
+  # cache-invalidation token mean anything and what keeps image builds
+  # reproducible. Before that change, every build minted new chunk names.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # corepack reads `packageManager` from web/package.json, so the runner uses
+      # the pnpm the lockfile was written with rather than whatever is newest.
+      - name: Enable pnpm
+        run: corepack enable
+      - name: Restore the pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: web-deps-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+          restore-keys: |
+            web-deps-${{ runner.os }}-
+      - name: Install
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: Build twice and compare
+        working-directory: web
+        run: |
+          set -eu
+          pnpm build
+          cp -R build "${RUNNER_TEMP}/build-first"
+          pnpm build
+          if ! diff -r "${RUNNER_TEMP}/build-first" build; then
+            echo
+            echo "Two builds of the same tree produced different output. Something in the build reads a clock, a random value or an unsorted directory."
+            exit 1
+          fi

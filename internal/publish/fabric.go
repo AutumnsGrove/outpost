@@ -239,7 +239,7 @@ func get(ctx context.Context, rawURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "outpost/publish")
+	req.Header.Set("User-Agent", "github.com/autumnsgrove/outpost/publish")
 
 	resp, err := httpClient.Do(req)
 	if err != nil {

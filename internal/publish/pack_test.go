@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"outpost/internal/config"
-	"outpost/internal/trash"
+	"github.com/autumnsgrove/outpost/internal/config"
+	"github.com/autumnsgrove/outpost/internal/trash"
 )
 
 // testPack is the pack.json a fetch of a small 1.20.1 Fabric pack would leave.

@@ -19,11 +19,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"outpost/internal/api"
-	"outpost/internal/config"
-	"outpost/internal/orchestrator"
-	"outpost/internal/store"
-	"outpost/internal/updatesignal"
+	"github.com/autumnsgrove/outpost/internal/api"
+	"github.com/autumnsgrove/outpost/internal/config"
+	"github.com/autumnsgrove/outpost/internal/orchestrator"
+	"github.com/autumnsgrove/outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/updatesignal"
 )
 
 func main() {
@@ -37,12 +37,12 @@ func main() {
 // Hetzner, Cloudflare, Tailscale and R2 credentials, "r2" for publishing only.
 // `outpost status` carries neither, because reading the database should work on
 // a box where nothing has been exported yet.
-const requiresCloud = "outpost/requires-cloud"
+const requiresCloud = "github.com/autumnsgrove/outpost/requires-cloud"
 
 // noConfig marks a command that needs no config.yaml and no database at all.
 // `outpost pack fetch` is the only one: it downloads a modpack and writes files,
 // and it should work on a fresh clone where nothing has been set up.
-const noConfig = "outpost/no-config"
+const noConfig = "github.com/autumnsgrove/outpost/no-config"
 
 type app struct {
 	cfgPath string

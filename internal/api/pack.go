@@ -11,10 +11,10 @@ import (
 	"fmt"
 	"net/http"
 
-	"outpost/internal/pack"
-	"outpost/internal/publish"
-	"outpost/internal/store"
-	"outpost/internal/world"
+	"github.com/autumnsgrove/outpost/internal/pack"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/world"
 )
 
 // packOverview is what GET /api/pack answers.

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/store"
 )
 
 // The log that cost a session: a client mod registering a server command against

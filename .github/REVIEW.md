@@ -13,8 +13,8 @@ here on a missing binary, which is the environment and never a finding.
 
 ## Spend them on running the thing
 
-CI reports as `deterministic`; `go.yml` builds `web/` and then runs `go test -race ./...`, and only
-for path-matched changes.
+CI reports as `go` and `web`; `go` builds `web/` and then runs `go test -race ./...`, and `web` builds
+the frontend twice and diffs the two. Both run on every pull request.
 
 1. **Reproduce the bug the pull request says it fixed.** Work in a `git worktree add
 /tmp/outpost-probe HEAD`;

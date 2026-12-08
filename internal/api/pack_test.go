@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"outpost/internal/config"
-	"outpost/internal/pack"
-	"outpost/internal/publish"
-	"outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/config"
+	"github.com/autumnsgrove/outpost/internal/pack"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/r2"
 )
 
 // memStore is the slice of R2 the pack panel reads, in memory.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"outpost/web"
+	"github.com/autumnsgrove/outpost/web"
 )
 
 // firstAsset returns a real hashed asset path from the embedded build, so the

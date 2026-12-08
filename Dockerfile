@@ -43,7 +43,7 @@ ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build,id=outpost-go-${TARGETOS}-${TARGETARCH} \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath \
-      -ldflags="-s -w -X outpost/internal/api.buildVersion=${VERSION}" \
+      -ldflags="-s -w -X github.com/autumnsgrove/outpost/internal/api.buildVersion=${VERSION}" \
       -o /out/outpost ./cmd/outpost
 
 # --- runtime -----------------------------------------------------------

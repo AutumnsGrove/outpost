@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"outpost/internal/publish"
-	"outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/r2"
 )
 
 const (

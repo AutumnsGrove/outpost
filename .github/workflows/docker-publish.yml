@@ -1,4 +1,4 @@
-name: docker
+name: docker-publish
 
 # Publishes ghcr.io/autumnsgrove/outpost on every push to main, matching the REPO
 # constant in deploy/watcher/update.sh, which resolves the "latest" tag's digest

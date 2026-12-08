@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"outpost/internal/publish"
-	"outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/r2"
 )
 
 type memBlobs struct {

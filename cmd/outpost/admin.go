@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"outpost/internal/r2"
-	"outpost/internal/roster"
+	"github.com/autumnsgrove/outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/roster"
 )
 
 // snapshotCmd writes a consistent copy of the database, which is what the update

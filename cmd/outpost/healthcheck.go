@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// healthcheckCmd asks the daemon's own /health whether it is serving.
+// healthcheckCmd asks the daemon's own /healthz whether it is serving.
 //
 // This is the container's HEALTHCHECK, and it is the binary asking itself on
 // purpose: a distroless image has no curl and no shell, and "the process is
@@ -58,7 +58,7 @@ func (a *app) healthcheckCmd() *cobra.Command {
 	return cmd
 }
 
-// healthURL turns a listen address into the loopback URL of /health. An empty
+// healthURL turns a listen address into the loopback URL of /healthz. An empty
 // listen (a config that never set it) falls back to the documented default rather
 // than to a zero port.
 func healthURL(listen string) string {
@@ -71,5 +71,5 @@ func healthURL(listen string) string {
 		// address in the message rather than guessing silently.
 		port = listen
 	}
-	return "http://127.0.0.1:" + port + "/health"
+	return "http://127.0.0.1:" + port + "/healthz"
 }

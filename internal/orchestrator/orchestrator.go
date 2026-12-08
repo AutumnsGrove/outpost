@@ -22,17 +22,17 @@ import (
 	"sync"
 	"time"
 
-	"outpost/internal/cloudinit"
-	"outpost/internal/config"
-	"outpost/internal/dns"
-	"outpost/internal/hetzner"
-	"outpost/internal/pack"
-	"outpost/internal/publish"
-	"outpost/internal/r2"
-	"outpost/internal/rcon"
-	"outpost/internal/remote"
-	"outpost/internal/store"
-	"outpost/internal/tailnet"
+	"github.com/autumnsgrove/outpost/internal/cloudinit"
+	"github.com/autumnsgrove/outpost/internal/config"
+	"github.com/autumnsgrove/outpost/internal/dns"
+	"github.com/autumnsgrove/outpost/internal/hetzner"
+	"github.com/autumnsgrove/outpost/internal/pack"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/rcon"
+	"github.com/autumnsgrove/outpost/internal/remote"
+	"github.com/autumnsgrove/outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/tailnet"
 )
 
 // rconPort is fixed by server.properties.

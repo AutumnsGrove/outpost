@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/store"
 )
 
 // A plan that has come due rents the server, with no button pressed and nobody

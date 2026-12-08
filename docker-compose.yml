@@ -40,7 +40,7 @@ services:
     ports:
       # Loopback only, exactly as the systemd unit was: `tailscale serve --bg 8896`
       # on the host is the way in from the tailnet, and the tailnet is the access
-      # control. Meridian and the update watcher reach /health and /api/status on
+      # control. Meridian and the update watcher reach /healthz and /api/status on
       # this port from the host.
       - "127.0.0.1:${OUTPOST_PORT:-8896}:8896"
     volumes:

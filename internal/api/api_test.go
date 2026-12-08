@@ -8,20 +8,20 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"os"
-	"outpost/internal/config"
-	"outpost/internal/hetzner"
-	"outpost/internal/orchestrator"
-	"outpost/internal/publish"
-	"outpost/internal/r2"
-	"outpost/internal/roster"
-	"outpost/internal/store"
-	"outpost/internal/updatesignal"
-	"path/filepath"
+	"github.com/autumnsgrove/outpost/internal/config"
+	"github.com/autumnsgrove/outpost/internal/hetzner"
+	"github.com/autumnsgrove/outpost/internal/orchestrator"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/roster"
+	"github.com/autumnsgrove/outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/updatesignal"
 )
 
 // --- fakes -----------------------------------------------------------------
@@ -682,5 +682,22 @@ func TestThePlanButtonRefusesATimeItCannotRead(t *testing.T) {
 	body := `{"action":"schedule","at":"2000-01-01T00:00:00Z","token":"` + token + `"}`
 	if rec := f.do("POST", "/api/action", body, nil); rec.Code != http.StatusConflict {
 		t.Fatalf("past time = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// /healthz is the house probe every sibling, Meridian and service-healthcheck.sh
+// assume: unauthenticated, and exactly these two fields.
+func TestHealthzIsTheHouseShape(t *testing.T) {
+	f := newFixture(t, "s3cret")
+	rec := f.do("GET", "/healthz", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/healthz = %d, want 200 with no token", rec.Code)
+	}
+	got := decode(t, rec)
+	if len(got) != 2 || got["status"] != "ok" || got["version"] == "" {
+		t.Errorf(`/healthz = %v, want exactly {"status":"ok","version":"<non-empty>"}`, got)
+	}
+	if rec := f.do("GET", "/health", "", nil); rec.Header().Get("Content-Type") == "application/json" {
+		t.Errorf("/health still answers as an endpoint; it was renamed to /healthz")
 	}
 }

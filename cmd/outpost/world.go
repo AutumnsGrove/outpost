@@ -9,11 +9,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"outpost/internal/publish"
-	"outpost/internal/r2"
-	"outpost/internal/store"
-	"outpost/internal/trash"
-	"outpost/internal/world"
+	"github.com/autumnsgrove/outpost/internal/publish"
+	"github.com/autumnsgrove/outpost/internal/r2"
+	"github.com/autumnsgrove/outpost/internal/store"
+	"github.com/autumnsgrove/outpost/internal/trash"
+	"github.com/autumnsgrove/outpost/internal/world"
 )
 
 func (a *app) worldCmd() *cobra.Command {

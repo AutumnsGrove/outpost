@@ -1,4 +1,4 @@
-module outpost
+module github.com/autumnsgrove/outpost
 
 go 1.27.3
 
