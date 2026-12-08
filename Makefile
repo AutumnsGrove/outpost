@@ -11,7 +11,7 @@ PREFIX := .
 #
 # The build is reproducible — two runs on one tree produce byte-identical output,
 # because `version.name` is a hash of web/src rather than a timestamp — which is
-# what .github/workflows/web.yml's deterministic job checks.
+# what .github/workflows/ci.yml's deterministic job checks.
 web:
 	cd web && pnpm install --frozen-lockfile && pnpm build
 
