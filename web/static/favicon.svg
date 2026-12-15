@@ -1,5 +1,88 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#14120f"/>
-  <path d="M16 5.5 25.5 11v11L16 27.5 6.5 22V11z" fill="none" stroke="#b8d99a" stroke-width="2" stroke-linejoin="round"/>
-  <circle cx="16" cy="16" r="3" fill="#b8d99a"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Outpost</title>
+  <!--
+    The outpost at night: a timber watchtower on stilts at the top of a stepped hill, a flag on its roof,
+    a square moon, and one window lit because somebody is playing. Flat fills only, built from blocks:
+    the sky is bands, and the window's glow is stacked translucent squares. Colours are the app's own
+    (web/src/app.css): bg for the night, moss for the grass and the flag, amber for the window. No double
+    hyphen anywhere in this comment, so not the variables' own names: XML forbids it and sips refuses the file.
+
+    outpost-maskable.svg is this file with only the transform on #frame changed, framed so the tower, the
+    flag and the moon sit inside the central 80% circle. web/icons_test.go holds the two equal.
+  -->
+  <rect width="512" height="512" fill="#14120f"/>
+  <g id="frame" transform="translate(0 0) scale(1)">
+  <!-- sky, in bands -->
+  <rect x="-120" y="-120" width="752" height="760" fill="#14120f"/>
+  <rect x="-120" y="250" width="752" height="60" fill="#18150f"/>
+  <rect x="-120" y="300" width="752" height="100" fill="#1d1913"/>
+  <!-- stars and the moon -->
+  <g fill="#ece4d8">
+    <rect x="96" y="92" width="6" height="6" opacity=".6"/>
+    <rect x="60" y="214" width="5" height="5" opacity=".4"/>
+    <rect x="452" y="170" width="6" height="6" opacity=".5"/>
+    <rect x="164" y="150" width="4" height="4" opacity=".35"/>
+  </g>
+  <rect x="320" y="80" width="5" height="5" fill="#d9a94a" opacity=".5"/>
+  <rect x="372" y="96" width="52" height="52" fill="#e6dccb"/>
+  <g fill="#cfc4b2">
+    <rect x="382" y="106" width="12" height="12"/>
+    <rect x="404" y="126" width="10" height="10"/>
+    <rect x="386" y="132" width="6" height="6"/>
+  </g>
+  <!-- the far ridge -->
+  <path d="M-120 340H40V320H120V336H200V312H300V328H380V304H460V324H632V640H-120Z" fill="#1a2015"/>
+  <!-- the window's light, in the air: stepped corners, so it reads as light rather than a box -->
+  <g fill="#d9a94a" opacity=".06">
+    <path d="M200 174H312V198H336V310H312V334H200V310H176V198H200Z"/>
+    <path d="M216 190H296V206H320V302H296V318H216V302H192V206H216Z"/>
+  </g>
+  <!-- the hill: dirt, then a grass cap on every step -->
+  <path d="M-120 640V420H48V400H112V380H400V400H464V420H632V640Z" fill="#3a2e22"/>
+  <g fill="#2f251b">
+    <rect x="16" y="452" width="16" height="16"/><rect x="88" y="476" width="16" height="16"/>
+    <rect x="152" y="416" width="16" height="16"/><rect x="232" y="456" width="16" height="16"/>
+    <rect x="320" y="424" width="16" height="16"/><rect x="408" y="468" width="16" height="16"/>
+    <rect x="472" y="440" width="16" height="16"/>
+  </g>
+  <g fill="#6f8a5c">
+    <rect x="-120" y="426" width="168" height="8"/><rect x="48" y="406" width="64" height="8"/>
+    <rect x="112" y="386" width="288" height="8"/><rect x="400" y="406" width="64" height="8"/>
+    <rect x="464" y="426" width="168" height="8"/>
+  </g>
+  <g fill="#8fae77">
+    <rect x="-120" y="420" width="168" height="8"/><rect x="48" y="400" width="64" height="8"/>
+    <rect x="112" y="380" width="288" height="8"/><rect x="400" y="400" width="64" height="8"/>
+    <rect x="464" y="420" width="168" height="8"/>
+  </g>
+  <!-- the stilts, braced -->
+  <g fill="#4a3828">
+    <path d="M212 304H226L300 368V380H286L212 316Z"/>
+    <path d="M300 304H286L212 368V380H226L300 316Z"/>
+  </g>
+  <g fill="#5a4330">
+    <rect x="200" y="300" width="12" height="80"/><rect x="300" y="300" width="12" height="80"/>
+  </g>
+  <!-- the platform -->
+  <rect x="184" y="292" width="144" height="12" fill="#8a6a4a"/>
+  <rect x="184" y="304" width="144" height="6" fill="#4a3828"/>
+  <!-- the cabin, and its one lit window -->
+  <rect x="208" y="220" width="96" height="72" fill="#6b5038"/>
+  <g fill="#5a4330">
+    <rect x="208" y="244" width="96" height="3"/><rect x="208" y="268" width="96" height="3"/>
+  </g>
+  <rect x="240" y="238" width="32" height="32" fill="#d9a94a"/>
+  <g fill="#6b5038">
+    <rect x="254" y="238" width="4" height="32"/><rect x="240" y="252" width="32" height="4"/>
+  </g>
+  <!-- the roof, stepped -->
+  <g fill="#a85a48">
+    <rect x="196" y="208" width="120" height="12"/><rect x="212" y="196" width="88" height="12"/>
+    <rect x="228" y="184" width="56" height="12"/><rect x="244" y="172" width="24" height="12"/>
+  </g>
+  <rect x="196" y="216" width="120" height="4" fill="#7e4336"/>
+  <!-- the flag -->
+  <rect x="254" y="124" width="4" height="48" fill="#b0a28e"/>
+  <path d="M258 126H294L286 136L294 146H258Z" fill="#b8d99a"/>
+  </g>
 </svg>

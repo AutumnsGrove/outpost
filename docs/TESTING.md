@@ -46,6 +46,7 @@ retry hides retry bugs.
 | CLI | `cmd/outpost` | Command wiring, the self-health probe |
 | Shell | `deploy/watcher` scripts | `bash -n` on install and update; the watcher is exercised on the box |
 | Frontend | `web`, built twice by CI | The build is deterministic. Component tests are not set up yet |
+| Icons and manifest | `web/icons_test.go`, reading `web/static` and `design/icon` | Every manifest icon exists at its size, `any` and `maskable` apart, the opaque touch icon is linked, the two masters differ only in framing |
 
 ## Not tested here
 
