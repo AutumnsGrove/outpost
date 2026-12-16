@@ -153,16 +153,7 @@
 <main>
 	<header>
 		<div class="wordmark">
-			<svg viewBox="0 0 32 32" aria-hidden="true" width="26" height="26">
-				<path
-					d="M16 4.5 26.5 10.5v11L16 27.5 5.5 21.5v-11z"
-					fill="none"
-					stroke="var(--moss)"
-					stroke-width="1.8"
-					stroke-linejoin="round"
-				/>
-				<circle cx="16" cy="16" r="3" fill="var(--moss)" />
-			</svg>
+			<img src="/favicon.svg" alt="" width="32" height="32" />
 			<h1>Outpost</h1>
 		</div>
 		<div class="right">
@@ -299,6 +290,10 @@
 		display: flex;
 		align-items: center;
 		gap: 0.6rem;
+	}
+	.wordmark img {
+		border-radius: 7px;
+		display: block;
 	}
 	h1 {
 		font-size: 1.3rem;
