@@ -122,7 +122,7 @@ func Fetch(ctx context.Context, opts Options) (Result, error) {
 	}
 
 	pk := publish.Pack{
-		Source:    "modrinth",
+		Source:    src.provenance(),
 		Slug:      src.slug,
 		MemoryGB:  opts.MemoryGB,
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),
@@ -152,11 +152,26 @@ func Fetch(ctx context.Context, opts Options) (Result, error) {
 	if pk.VersionID == "" {
 		pk.VersionID = manifest.VersionID
 	}
+	if pk.VersionNumber == "" {
+		// A Modrinth project fetch gets the human number from the API. An .mrpack
+		// archive only carries its own versionId, and showing that beats a blank.
+		pk.VersionNumber = pk.VersionID
+	}
 	if pk.Name == "" {
 		pk.Name = manifest.Name
 	}
+	if pk.Name == "" {
+		// A hand-built archive with no name in it: use the file's own so the panel
+		// and pack.json do not end up with an unnamed pack.
+		switch src.kind {
+		case sourceFile:
+			pk.Name = strings.TrimSuffix(filepath.Base(src.path), filepath.Ext(src.path))
+		case sourceURL:
+			pk.Name = src.slug
+		}
+	}
 	if pk.Slug == "" {
-		pk.Slug = slugify(manifest.Name)
+		pk.Slug = slugify(pk.Name)
 	}
 
 	name, loaderVersion, err := manifest.Loader()

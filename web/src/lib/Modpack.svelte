@@ -2,6 +2,7 @@
 	import Package from '@lucide/svelte/icons/package';
 	import Check from '@lucide/svelte/icons/check';
 	import Download from '@lucide/svelte/icons/download';
+	import Upload from '@lucide/svelte/icons/upload';
 	import { onMount } from 'svelte';
 	import {
 		bytes,
@@ -10,6 +11,7 @@
 		packDelete,
 		packInstall,
 		packPreview,
+		packUpload,
 		packUse,
 		packVanilla,
 		packVersions,
@@ -50,6 +52,15 @@
 	// of the two things goes (the world, or the whole profile).
 	let deleting = $state<string | null>(null);
 	let deleteBusy = $state(false);
+
+	// A .mrpack you exported yourself. The file is handed to the daemon once and
+	// the path it answers with becomes the preview's source, so the browser never
+	// sends the archive twice. The profile field is optional: empty takes the name
+	// from the file.
+	let uploadFile = $state<File | null>(null);
+	let uploadProfile = $state('');
+	let uploading = $state(false);
+	let uploadInput = $state<HTMLInputElement | null>(null);
 
 	// "5.4.1 available" without anyone pressing Resolve: one call per installed
 	// Modrinth pack, once. Keyed by profile id, and empty for a pack that is
@@ -128,6 +139,7 @@
 				checkedNewer = false;
 				newer = {};
 				targetProfile = '';
+				uploadProfile = '';
 			}
 			if (pack && !checkedNewer) checkNewer();
 		} catch (err) {
@@ -254,6 +266,38 @@
 		}
 	}
 
+	// Upload a .mrpack and preview it through the same fetch a pasted link takes:
+	// the pack's own annotations decide sides, and a pack that cannot boot is
+	// refused before anything is rented.
+	async function uploadAndResolve() {
+		if (!uploadFile || busy || running || !editable) return;
+		busy = true;
+		uploading = true;
+		message = '';
+		failed = false;
+		preview = null;
+		job = null;
+		versions = null;
+		showVersions = false;
+		chosen = null;
+		replaceWorld = false;
+		try {
+			const up = await packUpload(uploadFile, token, uploadProfile);
+			// The archive is stored now, so the picker can be cleared and the same
+			// file chosen again later without the change event going quiet.
+			uploadFile = null;
+			if (uploadInput) uploadInput.value = '';
+			job = await packPreview(up.source, token, memory, '', up.profile);
+			await refresh();
+		} catch (err) {
+			message = err instanceof Error ? err.message : String(err);
+			failed = true;
+		} finally {
+			busy = false;
+			uploading = false;
+		}
+	}
+
 	async function install(newWorld: boolean) {
 		if (!preview?.result || busy || running) return;
 		busy = true;
@@ -374,6 +418,7 @@
 	}
 
 	const phaseLabel = $derived.by(() => {
+		if (uploading) return 'uploading the .mrpack…';
 		if (!job) return '';
 		if (job.phase === 'failed') return job.error || 'failed';
 		if (job.phase === 'done') return job.kind === 'preview' ? 'resolved' : 'installed';
@@ -504,7 +549,7 @@
 			{/each}
 		</ul>
 	{:else if pack}
-		<p class="muted">Nothing installed yet. Paste a Modrinth link below, or install vanilla.</p>
+		<p class="muted">Nothing installed yet. Paste a Modrinth link below, upload a .mrpack, or install vanilla.</p>
 	{:else}
 		<p class="muted skel" aria-hidden="true">loading…</p>
 	{/if}
@@ -551,6 +596,45 @@
 			{busy && !job ? 'asking…' : chosen ? `Resolve ${chosen.number}` : 'Resolve'}
 		</button>
 	</form>
+
+	<p class="upload muted">
+		Own pack?
+		<label class="filepick">
+			<span class="sr">Modrinth pack archive (.mrpack)</span>
+			<input
+				bind:this={uploadInput}
+				type="file"
+				accept=".mrpack"
+				disabled={!editable || running || busy}
+				onchange={(e) => (uploadFile = e.currentTarget.files?.[0] ?? null)}
+			/>
+		</label>
+		<label class="uploadprof">
+			<span class="sr">Profile name (optional)</span>
+			<input
+				class="field"
+				placeholder="profile"
+				bind:value={uploadProfile}
+				disabled={!editable || running || busy}
+				title="Which profile this installs into. Empty takes the name from the file."
+				autocomplete="off"
+				autocapitalize="off"
+				spellcheck="false"
+			/>
+		</label>
+		<button
+			class="btn quiet small"
+			disabled={!editable || running || busy || !uploadFile}
+			title="Upload a .mrpack you exported from Prism and resolve it — the same fetch a link takes, sized by the RAM above"
+			onclick={uploadAndResolve}
+		>
+			<Upload aria-hidden="true" />
+			{uploading ? 'uploading…' : 'Upload & Resolve'}
+		</button>
+		{#if uploadFile}
+			<span class="picked muted">{uploadFile.name} · {bytes(uploadFile.size)}</span>
+		{/if}
+	</p>
 
 	<p class="vanilla muted">
 		No mods at all?
@@ -849,6 +933,31 @@
 		padding: 0.2rem 0.4rem;
 		border-radius: 6px;
 		font-size: 0.82rem;
+	}
+	/* The third way in: a .mrpack you exported yourself. */
+	.upload {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		margin: 0.6rem 0 0;
+		font-size: 0.82rem;
+	}
+	.upload input[type='file'] {
+		color: var(--dim);
+		font-size: 0.78rem;
+		max-width: 15rem;
+	}
+	.uploadprof .field {
+		min-height: 0;
+		width: 8rem;
+		padding: 0.2rem 0.4rem;
+		border-radius: 6px;
+		font-size: 0.82rem;
+	}
+	.picked {
+		font-size: 0.76rem;
+		overflow-wrap: anywhere;
 	}
 	.worldnote {
 		color: var(--clay);

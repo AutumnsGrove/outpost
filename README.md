@@ -214,8 +214,11 @@ follows from that file:
   exactly where it was.
 
 Two things a fetched pack does not carry over: its own `start.sh` JVM flags, and the
-settings in its `server.properties` — Outpost writes both. CurseForge and FTB packs are
-not supported; `pack fetch` says so instead of half-trying.
+settings in its `server.properties` — Outpost writes both. CurseForge and FTB *links*
+are not supported; `pack fetch` says so instead of half-trying. A `.mrpack` exported
+from Prism is a supported source even when its index lists CurseForge-hosted files:
+the archive carries their direct download URLs, so they are fetched as ordinary files
+with no CurseForge API key.
 
 ### Profiles: a pack and its world, swapped from the page
 
@@ -230,7 +233,11 @@ So you can keep a Cobblemon world and a Homestead world and switch between them.
 page's **Modpack** panel is the whole of it: paste a Modrinth link, press **Resolve** to
 see exactly what is in the pack — versions, file counts, download size, the mod list
 itself, what was skipped as client-only — and **Install** to write it to R2, where it
-becomes the active profile. **Use** on another profile switches back, world included.
+becomes the active profile. A pack you built yourself goes through the same panel:
+pick a `.mrpack` exported from Prism, optionally name the profile, and **Upload &
+Resolve** runs the same preview and install — the daemon stores the archive under
+`packs/_uploads/` (1 GiB cap) and removes it once the install succeeds. **Use** on
+another profile switches back, world included.
 
 ```bash
 outpost pack list        # profiles, mod counts, which has a world, which is active
