@@ -89,6 +89,19 @@ type source struct {
 	path    string
 }
 
+// provenance is what pack.json records as where this pack came from. A Modrinth
+// project is "modrinth"; an .mrpack archive is "file", whether it arrived as a
+// URL, a path on disk, or a panel upload. The two are kept apart on purpose:
+// only a project has a version list to check for updates, and `SamePack` reads
+// this string, so an uploaded build of a pack is not silently treated as the
+// Modrinth one it was exported from.
+func (s source) provenance() string {
+	if s.kind == sourceProject {
+		return "modrinth"
+	}
+	return "file"
+}
+
 // parseSource classifies what a person pastes in. All four forms are things
 // Prism accepts or produces, so none of them should require translating first.
 func parseSource(raw string) (source, error) {

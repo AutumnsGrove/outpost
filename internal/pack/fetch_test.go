@@ -280,6 +280,14 @@ func TestFetchFromAFileOnDisk(t *testing.T) {
 	if res.Pack.Slug == "" {
 		t.Fatal("a pack with no project slug should still get a name-derived slug")
 	}
+	// Provenance is the archive, not Modrinth: there is no project to ask about
+	// updates, and the world guard should not mistake it for a linked install.
+	if res.Pack.Source != "file" {
+		t.Fatalf("source = %q, want the archive labelled file", res.Pack.Source)
+	}
+	if res.Pack.VersionNumber != "ver1" {
+		t.Fatalf("versionNumber = %q, want the archive's own versionId as the human number", res.Pack.VersionNumber)
+	}
 	if api.apiCalls.Load() != 0 {
 		t.Fatal("a local .mrpack made API calls")
 	}

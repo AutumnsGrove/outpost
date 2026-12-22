@@ -11,8 +11,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -49,6 +51,10 @@ type Manager struct {
 	// Regions are the plans a session can be rented on, so the RAM guard runs at
 	// install time rather than at start time.
 	Regions map[string]config.Region
+
+	// MaxUpload is the largest .mrpack the panel accepts, in bytes. Zero means
+	// MaxUploadBytes; a test sets a smaller one rather than writing a gigabyte.
+	MaxUpload int64
 
 	Log *slog.Logger
 
@@ -247,8 +253,8 @@ func (m *Manager) Preview(ctx context.Context, req PreviewRequest) (*Job, error)
 	}
 	// The cache grows by one archive per new pack version, and nothing else ever
 	// looks at it. Sweeping here means it is pruned on the only path that adds to it.
-	if freed, n := m.pruneCache(time.Now()); n > 0 {
-		m.Log.Info("pruned cached pack archives", "count", n, "bytes", freed)
+	if freed, n := m.pruneCache(time.Now(), req.Source); n > 0 {
+		m.Log.Info("pruned pack archives", "count", n, "bytes", freed)
 	}
 
 	m.run(ctx, job, func(ctx context.Context) (*JobResult, error) {
@@ -313,8 +319,8 @@ func (m *Manager) Install(ctx context.Context, req InstallRequest) (*Job, error)
 
 	// The cache grows by one archive per new pack version, and nothing else ever
 	// looks at it. Sweeping here means it is pruned on the only path that adds to it.
-	if freed, n := m.pruneCache(time.Now()); n > 0 {
-		m.Log.Info("pruned cached pack archives", "count", n, "bytes", freed)
+	if freed, n := m.pruneCache(time.Now(), req.Source); n > 0 {
+		m.Log.Info("pruned pack archives", "count", n, "bytes", freed)
 	}
 
 	m.run(ctx, job, func(ctx context.Context) (*JobResult, error) {
@@ -349,6 +355,12 @@ func (m *Manager) Install(ctx context.Context, req InstallRequest) (*Job, error)
 		if err != nil {
 			return nil, err
 		}
+
+		// The uploaded archive was only here for this fetch and any retry before
+		// it succeeded; the working copy is what the profile keeps. Deleting it
+		// after the install rather than after the fetch means a publish that
+		// failed can be retried without uploading 300 MB again.
+		m.discardUpload(opts.Source)
 
 		if req.Activate && m.Activate != nil {
 			if err := m.Activate(ctx, profile); err != nil {
@@ -407,8 +419,8 @@ func (m *Manager) InstallVanilla(ctx context.Context, req VanillaRequest) (*Job,
 
 	// The cache grows by one archive per new pack version, and nothing else ever
 	// looks at it. Sweeping here means it is pruned on the only path that adds to it.
-	if freed, n := m.pruneCache(time.Now()); n > 0 {
-		m.Log.Info("pruned cached pack archives", "count", n, "bytes", freed)
+	if freed, n := m.pruneCache(time.Now(), ""); n > 0 {
+		m.Log.Info("pruned pack archives", "count", n, "bytes", freed)
 	}
 
 	m.run(ctx, job, func(ctx context.Context) (*JobResult, error) {
@@ -471,6 +483,130 @@ func (m *Manager) publishOptions(profile string) publish.Options {
 		Regions:     m.Regions,
 		Log:         m.Log,
 	}
+}
+
+// ReceiveUpload stores an uploaded .mrpack so preview and install can read it
+// from disk. It is the panel's door to the same Fetch `outpost pack fetch
+// <path>` runs: same manifest reader, same side rules, same pack.json, same
+// refusal of a Minecraft version the image has no JDK for.
+//
+// One archive per profile, replaced by the next upload: a preview held while a
+// second export arrives would otherwise point at the old build. The archive is
+// written to a temp file beside it and renamed only when complete, so a dropped
+// connection never leaves a half-written .mrpack for a preview to trip on.
+func (m *Manager) ReceiveUpload(req UploadRequest) (Upload, error) {
+	var out Upload
+	profile, err := m.UploadProfile(req.Profile, req.Filename)
+	if err != nil {
+		return out, err
+	}
+
+	dir := m.uploadsDir()
+	if req.Body == nil {
+		return out, fmt.Errorf("%s is empty, so there is no pack in it", req.Filename)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return out, err
+	}
+	tmp, err := os.CreateTemp(dir, ".upload-*.tmp")
+	if err != nil {
+		return out, err
+	}
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+	}
+
+	limit := m.UploadLimit()
+	// Read one byte past the cap so an exactly-at-the-cap archive is accepted and
+	// a larger one is refused rather than silently truncated.
+	n, err := io.Copy(tmp, io.LimitReader(req.Body, limit+1))
+	if err != nil {
+		cleanup()
+		return out, fmt.Errorf("receive %s: %w", req.Filename, err)
+	}
+	if n > limit {
+		cleanup()
+		return out, fmt.Errorf("%w: the .mrpack is over %s — a pack archive holds its index and overrides, not its mods",
+			ErrUploadTooLarge, humanSize(limit))
+	}
+	if n == 0 {
+		cleanup()
+		return out, fmt.Errorf("%s is empty, so there is no pack in it", req.Filename)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmp.Name())
+		return out, err
+	}
+
+	dest := m.uploadPath(profile)
+	if err := os.Rename(tmp.Name(), dest); err != nil {
+		_ = os.Remove(tmp.Name())
+		return out, err
+	}
+	return Upload{Source: dest, Profile: profile, Bytes: n}, nil
+}
+
+// Upload is a received .mrpack. Source is what preview and install take as
+// their source string; Profile is the one the upload is destined for.
+type Upload struct {
+	Source  string `json:"source"`
+	Profile string `json:"profile"`
+	Bytes   int64  `json:"bytes"`
+}
+
+// UploadRequest is one upload in flight. Filename is the name the browser sent,
+// used to derive the profile the same way a local path does; Profile overrides it.
+type UploadRequest struct {
+	Profile  string
+	Filename string
+	Body     io.Reader
+}
+
+// ErrUploadTooLarge is returned when an upload is over MaxUploadBytes.
+var ErrUploadTooLarge = errors.New("upload too large")
+
+// MaxUploadBytes is the size cap for a .mrpack uploaded from the panel. A pack
+// archive is its index plus overrides — the mods are URLs — so a real one is
+// megabytes; the cap is what stops a mistaken file from filling the Potato's
+// disk. The CLI's `pack fetch <path>` is not capped: that file is already somebody
+// else's disk.
+const MaxUploadBytes int64 = 1 << 30
+
+// UploadLimit is the cap this manager enforces, exported so the HTTP handler can
+// stop reading past it instead of receiving a body it will only refuse.
+func (m *Manager) UploadLimit() int64 {
+	if m.MaxUpload > 0 {
+		return m.MaxUpload
+	}
+	return MaxUploadBytes
+}
+
+// UploadProfile is the profile an upload lands in: the name it gave, or one
+// derived from the file's own name by the same rule a local .mrpack path follows.
+// It is validated before a byte is written, because it becomes a directory name
+// and an R2 prefix.
+func (m *Manager) UploadProfile(profile, filename string) (string, error) {
+	if p := strings.TrimSpace(profile); p != "" {
+		if err := publish.ValidateProfile(p); err != nil {
+			return "", err
+		}
+		return p, nil
+	}
+
+	base := path.Base(strings.ReplaceAll(filename, "\\", "/"))
+	if !strings.EqualFold(path.Ext(base), ".mrpack") {
+		return "", fmt.Errorf("upload a .mrpack (Prism exports one from any instance); %q is not one", base)
+	}
+	name := strings.TrimSuffix(base, path.Ext(base))
+	if slugify(name) == "" {
+		return "", fmt.Errorf("cannot derive a profile name from %q; rename the file or name a profile", base)
+	}
+	derived := publish.ProfileFromSlug(name)
+	if err := publish.ValidateProfile(derived); err != nil {
+		return "", err
+	}
+	return derived, nil
 }
 
 // profileFor is the profile a request lands in: the name it gave, or one derived
@@ -694,12 +830,20 @@ func (m *Manager) removePackDir(profile string) (int64, error) {
 	if m.Dir == "" || profile == "" {
 		return 0, nil
 	}
+	var size int64
+	// The uploaded archive, when one is still waiting to be installed: it belongs
+	// to this profile and nothing else will ever read it once the profile is gone.
+	if info, err := os.Stat(m.uploadPath(profile)); err == nil {
+		size += info.Size()
+		if err := os.Remove(m.uploadPath(profile)); err != nil {
+			return size, fmt.Errorf("the profile is gone from R2, but its upload %s could not be removed: %w", m.uploadPath(profile), err)
+		}
+	}
 	dir := m.profileDir(profile)
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return 0, nil
+		return size, nil
 	}
 
-	var size int64
 	err := filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil // a file that vanished mid-walk is not a failed delete
@@ -725,15 +869,57 @@ func (m *Manager) removePackDir(profile string) (int64, error) {
 // re-download a hundred megabytes, short enough that the cache is not a museum.
 const cacheRetention = 14 * 24 * time.Hour
 
-// pruneCache drops cached .mrpack archives past their retention, and reports what it
-// freed. Age rather than "unreferenced", because one archive can belong to several
+// uploadsDirName is where panel uploads wait, one archive per profile in a
+// directory nothing else shares. Underscore-prefixed, like _cache and _vanilla,
+// so no profile can collide with it.
+const uploadsDirName = "_uploads"
+
+func (m *Manager) uploadsDir() string { return filepath.Join(m.Dir, uploadsDirName) }
+func (m *Manager) uploadPath(profile string) string {
+	return filepath.Join(m.uploadsDir(), profile+".mrpack")
+}
+
+// discardUpload removes an archive this manager received, and nothing else: a
+// source outside the upload directory is somebody's own .mrpack (the CLI's `pack
+// fetch <path>`), and deleting that would be a surprise.
+func (m *Manager) discardUpload(source string) {
+	if m.Dir == "" || source == "" {
+		return
+	}
+	abs, err := filepath.Abs(source)
+	if err != nil {
+		return
+	}
+	dir, err := filepath.Abs(m.uploadsDir())
+	if err != nil {
+		return
+	}
+	if filepath.Dir(abs) != dir || !strings.HasSuffix(abs, ".mrpack") {
+		return
+	}
+	_ = os.Remove(abs)
+}
+
+// pruneCache drops archived .mrpack files past their retention — downloaded ones
+// under _cache and panel uploads under _uploads — and reports what it freed.
+// Age rather than "unreferenced", because one archive can belong to several
 // profiles and the cache exists to save a download, not to be complete.
-func (m *Manager) pruneCache(now time.Time) (int64, int) {
-	dir := m.cacheDir()
+//
+// keep is the source of the job this call is starting: a returning user pressing
+// Install on a preview from a fortnight ago must not have its archive swept out
+// from under the fetch.
+func (m *Manager) pruneCache(now time.Time, keep string) (int64, int) {
+	freed, count := pruneDir(m.cacheDir(), now, "")
+	f, c := pruneDir(m.uploadsDir(), now, keep)
+	return freed + f, count + c
+}
+
+func pruneDir(dir string, now time.Time, keep string) (int64, int) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return 0, 0
 	}
+	keepAbs, _ := filepath.Abs(keep)
 	var (
 		freed int64
 		count int
@@ -742,16 +928,36 @@ func (m *Manager) pruneCache(now time.Time) (int64, int) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".mrpack") {
 			continue
 		}
+		path := filepath.Join(dir, e.Name())
+		if abs, err := filepath.Abs(path); err == nil && keep != "" && abs == keepAbs {
+			continue
+		}
 		info, err := e.Info()
 		if err != nil || now.Sub(info.ModTime()) < cacheRetention {
 			continue
 		}
-		if os.Remove(filepath.Join(dir, e.Name())) == nil {
+		if os.Remove(path) == nil {
 			freed += info.Size()
 			count++
 		}
 	}
 	return freed, count
+}
+
+// humanSize is a one-decimal size for the refusals and the log.
+func humanSize(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	units := []string{"KB", "MB", "GB"}
+	v := float64(n)
+	for _, u := range units {
+		v /= 1024
+		if v < 1024 {
+			return fmt.Sprintf("%.1f %s", v, u)
+		}
+	}
+	return fmt.Sprintf("%.1f TB", v)
 }
 
 // Lease claims the single slot the jobs use, for work that is short enough to

@@ -1,10 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -372,5 +376,133 @@ func TestOverviewOffersThePlansAndPricesThem(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("selected %q is not in the list", out.SelectedType)
+	}
+}
+
+// uploadRequest builds a multipart upload body and the headers that carry it:
+// the form token rides in a header because a multipart body has no JSON field.
+func uploadRequest(t *testing.T, filename string, content []byte, token string) (string, map[string]string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if filename != "" {
+		fw, err := mw.CreateFormFile("file", filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"Content-Type": mw.FormDataContentType()}
+	if token != "" {
+		headers[uploadTokenHeader] = token
+	}
+	return buf.String(), headers
+}
+
+func TestPackUploadStoresAnArchiveAndNamesItsProfile(t *testing.T) {
+	f, m, _ := newPackFixture(t)
+
+	body, headers := uploadRequest(t, "BecomingAutumn+Create.mrpack", []byte("zip bytes"), f.formToken(t))
+	rec := f.do("POST", "/api/pack/upload", body, headers)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("upload = %d: %s", rec.Code, rec.Body.String())
+	}
+	var out pack.Upload
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Profile != "becomingautumn-create" || out.Bytes != int64(len("zip bytes")) {
+		t.Fatalf("upload = %+v", out)
+	}
+	want := filepath.Join(m.Dir, "_uploads", "becomingautumn-create.mrpack")
+	if out.Source != want {
+		t.Fatalf("source = %q, want %q", out.Source, want)
+	}
+	if got, err := os.ReadFile(want); err != nil || string(got) != "zip bytes" {
+		t.Fatalf("stored archive = %q (%v)", got, err)
+	}
+
+	// A name in the query aims the archive at a profile the file is not called
+	// after — updating a profile that was installed under another id, say.
+	body, headers = uploadRequest(t, "Whatever.mrpack", []byte("new build"), f.formToken(t))
+	rec = f.do("POST", "/api/pack/upload?profile=cobblemon-fabric", body, headers)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("upload with a profile = %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Profile != "cobblemon-fabric" {
+		t.Fatalf("profile = %q, want the query's name", out.Profile)
+	}
+}
+
+func TestPackUploadRefusesWhatIsNotAnUpload(t *testing.T) {
+	f, m, _ := newPackFixture(t)
+
+	// No token / wrong token: the header is the only place the form token can go.
+	body, headers := uploadRequest(t, "pack.mrpack", []byte("x"), "")
+	if rec := f.do("POST", "/api/pack/upload", body, headers); rec.Code != http.StatusForbidden {
+		t.Fatalf("upload without a token = %d", rec.Code)
+	}
+	body, headers = uploadRequest(t, "pack.mrpack", []byte("x"), "nope")
+	if rec := f.do("POST", "/api/pack/upload", body, headers); rec.Code != http.StatusForbidden {
+		t.Fatalf("upload with a bad token = %d", rec.Code)
+	}
+
+	// A JSON body is not multipart.
+	rec := f.do("POST", "/api/pack/upload", `{"token":"x"}`, map[string]string{
+		"Content-Type": "application/json", uploadTokenHeader: f.formToken(t),
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("JSON upload = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Multipart with no file part.
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("note", "nothing")
+	_ = mw.Close()
+	headers = map[string]string{"Content-Type": mw.FormDataContentType(), uploadTokenHeader: f.formToken(t)}
+	if rec := f.do("POST", "/api/pack/upload", buf.String(), headers); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "no .mrpack") {
+		t.Fatalf("upload with no file = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Not a .mrpack by name.
+	body, headers = uploadRequest(t, "pack.zip", []byte("x"), f.formToken(t))
+	if rec := f.do("POST", "/api/pack/upload", body, headers); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), ".mrpack") {
+		t.Fatalf("upload of a .zip = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Over the cap: refused with 413, and nothing left on disk for a preview to trip on.
+	m.MaxUpload = 16
+	body, headers = uploadRequest(t, "big.mrpack", []byte(strings.Repeat("x", 64)), f.formToken(t))
+	if rec := f.do("POST", "/api/pack/upload", body, headers); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized upload = %d: %s", rec.Code, rec.Body.String())
+	}
+	if entries, _ := os.ReadDir(filepath.Join(m.Dir, "_uploads")); len(entries) != 0 {
+		t.Fatalf("a refused upload left %d file(s) behind", len(entries))
+	}
+}
+
+func TestPackUploadIsRefusedWhileRentedOrWithoutR2(t *testing.T) {
+	f, _, _ := newPackFixture(t)
+	f.setLive(t)
+	body, headers := uploadRequest(t, "pack.mrpack", []byte("x"), f.formToken(t))
+	if rec := f.do("POST", "/api/pack/upload", body, headers); rec.Code != http.StatusConflict {
+		t.Fatalf("upload while rented = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	g := newFixture(t, "") // no Packs option
+	body, headers = uploadRequest(t, "pack.mrpack", []byte("x"), g.formToken(t))
+	if rec := g.do("POST", "/api/pack/upload", body, headers); rec.Code != http.StatusNotImplemented {
+		t.Fatalf("upload without R2 = %d: %s", rec.Code, rec.Body.String())
 	}
 }

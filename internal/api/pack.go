@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/autumnsgrove/outpost/internal/pack"
@@ -112,6 +113,100 @@ func (s *Server) packPreview(w http.ResponseWriter, r *http.Request, raw []byte)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, job)
+}
+
+// uploadTokenHeader carries the form token on a multipart upload, where there is
+// no JSON body to put it in. A header also keeps the request out of the browser's
+// "simple request" class, so another page cannot post an upload silently.
+const uploadTokenHeader = "X-Outpost-Token"
+
+// packUpload receives an .mrpack from the panel and stores it on the box so
+// preview and install can read it without the browser sending it a second time.
+//
+// Multipart rather than JSON because a pack archive is the one thing here
+// measured in megabytes, and streamed rather than parsed into a form: a 300 MB
+// archive through ParseMultipartForm would land in /tmp first, and on the Potato
+// /tmp is tmpfs — RAM the box does not have to spare. The bytes go straight to
+// packs/_uploads/ and only the refusals and the source path come back.
+//
+// A profile can be named in the query string (?profile=), which is how a file
+// called something other than the profile is aimed at an existing one; without it
+// the file's own name decides, the same rule a pasted link follows.
+func (s *Server) packUpload(w http.ResponseWriter, r *http.Request) {
+	if s.packs == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "the modpack panel needs R2 credentials, which this daemon was started without"})
+		return
+	}
+	if !s.bearerOK(r) && !checkToken(r.Header.Get(uploadTokenHeader), s.formToken) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "stale page: reload and try again"})
+		return
+	}
+	if err := s.offlineOnly(w); err != nil {
+		return
+	}
+
+	// Stop reading a body past the cap before it reaches the disk. The headroom
+	// is the multipart framing around the file, not more archive.
+	r.Body = http.MaxBytesReader(w, r.Body, s.packs.UploadLimit()+(1<<20))
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send the .mrpack as multipart/form-data"})
+		return
+	}
+
+	var (
+		upload  pack.Upload
+		gotFile bool
+	)
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			s.uploadError(w, err)
+			return
+		}
+		if part.FormName() != "file" {
+			part.Close()
+			continue
+		}
+		upload, err = s.packs.ReceiveUpload(pack.UploadRequest{
+			Profile:  r.URL.Query().Get("profile"),
+			Filename: part.FileName(),
+			Body:     part,
+		})
+		part.Close()
+		if err != nil {
+			s.uploadError(w, err)
+			return
+		}
+		gotFile = true
+		break
+	}
+	if !gotFile {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no .mrpack in the upload"})
+		return
+	}
+
+	_ = s.store.Log("pack", "uploaded a .mrpack for profile %s (%s, by page)", upload.Profile, humanBytes(upload.Bytes))
+	writeJSON(w, http.StatusCreated, upload)
+}
+
+// uploadError turns an upload's failure into the status the page should see:
+// too big is its own answer, not a bad request.
+func (s *Server) uploadError(w http.ResponseWriter, err error) {
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.Is(err, pack.ErrUploadTooLarge):
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+	case errors.As(err, &tooBig):
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
+			"error": fmt.Sprintf("upload too large: the .mrpack is over %s", humanBytes(s.packs.UploadLimit())),
+		})
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
 }
 
 // packVersions lists a pack's versions so the panel can offer them. One API call

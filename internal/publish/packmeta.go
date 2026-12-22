@@ -213,7 +213,7 @@ const PackFile = "pack.json"
 // that publishing stops guessing: before this, the loader version was a flag
 // somebody had to remember and "which pack made this world" had no answer.
 type Pack struct {
-	Source string `json:"source"` // "modrinth", or "" for a hand-rolled pack
+	Source string `json:"source"` // "modrinth", "file" for an .mrpack archive, "outpost" for vanilla, or "" for a hand-rolled pack
 	Slug   string `json:"slug"`
 	Name   string `json:"name"`
 

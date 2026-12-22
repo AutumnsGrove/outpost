@@ -1450,3 +1450,70 @@ five direct dependencies, and the issue says only "if the count grows".
 
 The issue also names `deploy/meridian/tile.yaml` as the model for the others; that
 file is not in this repository.
+
+## Decision from the uploaded-mrpack branch (issue 47)
+
+The ask: a pack built in a launcher — a `.mrpack` exported from Prism — should be
+installable on the page like any Modrinth pack. The panel only had a door for a
+Modrinth slug or link, even though `pack fetch <path>` already read a local `.mrpack`
+and the whole side/dependency/prune pipeline with it.
+
+### 54. An uploaded .mrpack is a file source, and the panel has a door for one
+
+**The door, not a second pipeline.** `POST /api/pack/upload` takes a multipart
+archive and stores it under `packs/_uploads/<profile>.mrpack`; the response carries
+that path as `source` and the profile, and the page feeds both to the existing
+preview endpoint exactly as it would a link. Nothing in `Fetch` changed for uploads:
+same manifest reader, same `env.server` and Modrinth side rules (42), same hard-dep
+rescue (40), same `pruneLocal`, same `CheckPack` refusal of a Minecraft version with
+no JDK before a job touches a mod.
+
+**Why a header for the token.** The page endpoints carry the form token in a JSON
+body; a multipart upload has no JSON body to put it in, so `X-Outpost-Token` carries
+it instead. A custom header also keeps the request out of the browser's "simple
+request" class, so another site cannot post an archive silently even before the
+cross-site guard answers.
+
+**Streamed, not parsed.** The archive goes straight from the request to a temp file
+beside its destination and is renamed when complete, so a dropped connection leaves
+no half-written `.mrpack` for a preview to read. `ParseMultipartForm` was the obvious
+alternative and is wrong here: it would spool 300 MB into `/tmp` first, and on the
+Potato `/tmp` is the container's tmpfs — RAM. One archive per profile; a second
+upload replaces the first. The profile comes from `?profile=` or, without it, from
+the uploaded file's name by the same `ProfileFromSlug` rule a local path uses.
+
+**A 1 GiB cap.** `MaxUploadBytes` (1 GiB, per-manager field so tests need not write
+one) stops a mistaken upload from filling the box's disk; an archive is an index
+plus overrides — the mods are URLs — so the cap is far above any real pack. Refused
+with 413 and nothing left behind; the HTTP handler stops reading at the cap rather
+than receiving a body it will only refuse.
+
+**Provenance is `"file"`, not `"modrinth"`.** `publish.Pack.Source` now says
+`"file"` for any `.mrpack` archive (local path, URL, upload) and `"modrinth"` only
+for a Modrinth project. The page's update check and `SamePack` both read that
+string: only a project has a version list, and an uploaded build is not silently
+treated as the Modrinth pack it was exported from. A Prism export's `versionId`
+becomes the displayed `VersionNumber` (Modrinth's API supplies the human number on
+a project fetch), and an archive with no name falls back to its file name rather
+than showing a blank pack.
+
+**Cleanup, in three places.** The uploaded archive is deleted after a *successful*
+install — not after the fetch, so a publish that failed can be retried without
+uploading 300 MB again — deleted with its profile, and swept at the same 14-day
+retention as the download cache. The sweep takes the source of the job it is
+starting as a keep-list: a returning user pressing Install on a preview from a
+fortnight ago must not have its archive removed out from under the fetch. Only
+files inside `_uploads/` are ever discarded; a path from the CLI is somebody's own
+file.
+
+**CurseForge URLs in the index are fetched as ordinary files.** A Prism export
+lists CurseForge-hosted mods with direct download URLs, so the upload carries them
+and no CurseForge API key is involved. Modrinth's per-project side lookup only
+recognises `cdn.modrinth.com` URLs; a file with no Modrinth project behind it is
+installed as the pack annotated it, which is 42's rule unchanged. 28's "Modrinth
+only" is about *sources* — a slug or link that needs the API — and stays.
+
+Not done, on purpose: no CLI change (it has `pack fetch <path>` already), no upload
+progress bar (the phase line says "uploading the .mrpack…"; fetch cannot report
+upload bytes without XHR), and no separate zip check at the door — the preview
+job's manifest read is the check, and a second one would only be a second wording.
