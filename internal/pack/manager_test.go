@@ -1136,6 +1136,41 @@ func TestPruningArchivesKeepsTheUploadAJobIsAboutToRead(t *testing.T) {
 	}
 }
 
+func TestReceiveUploadIsRefusedWhileAJobOrDeleteOwnsTheSlot(t *testing.T) {
+	m, _ := newManager(t)
+
+	// A preview or install in flight: the archive an install reads must not be
+	// replaced under it, or the older job's cleanup would delete the replacement.
+	job, err := m.begin("install", "test-pack", "test-pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ReceiveUpload(UploadRequest{Filename: "x.mrpack", Body: strings.NewReader("archive")}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("upload during a job = %v, want ErrBusy", err)
+	}
+	// Nothing was written while the slot was held.
+	if _, err := os.Stat(m.uploadPath("x")); !os.IsNotExist(err) {
+		t.Fatal("a refused upload wrote its archive anyway")
+	}
+	m.run(context.Background(), job, func(context.Context) (*JobResult, error) { return &JobResult{}, nil })
+	waitJob(t, m)
+
+	// A profile delete holds the same slot, so an upload cannot land in a profile
+	// that is being removed.
+	release, err := m.Lease()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ReceiveUpload(UploadRequest{Filename: "x.mrpack", Body: strings.NewReader("archive")}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("upload during a delete = %v, want ErrBusy", err)
+	}
+	release()
+
+	if _, err := m.ReceiveUpload(UploadRequest{Filename: "x.mrpack", Body: strings.NewReader("archive")}); err != nil {
+		t.Fatalf("upload after the slot was freed: %v", err)
+	}
+}
+
 func TestAFailedInstallKeepsTheUploadedArchiveForARetry(t *testing.T) {
 	m, store := newManager(t)
 	store.objects["server/whitelist.json"] = []byte(`[{"uuid":"x","name":"Notch"}]`)

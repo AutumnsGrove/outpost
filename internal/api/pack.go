@@ -204,6 +204,8 @@ func (s *Server) uploadError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
 			"error": fmt.Sprintf("upload too large: the .mrpack is over %s", humanBytes(s.packs.UploadLimit())),
 		})
+	case errors.Is(err, pack.ErrBusy):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}

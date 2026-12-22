@@ -1479,8 +1479,11 @@ beside its destination and is renamed when complete, so a dropped connection lea
 no half-written `.mrpack` for a preview to read. `ParseMultipartForm` was the obvious
 alternative and is wrong here: it would spool 300 MB into `/tmp` first, and on the
 Potato `/tmp` is the container's tmpfs — RAM. One archive per profile; a second
-upload replaces the first. The profile comes from `?profile=` or, without it, from
-the uploaded file's name by the same `ProfileFromSlug` rule a local path uses.
+upload replaces the first, and an upload takes the same slot as a preview, install
+and delete — otherwise a second tab could replace the archive an install is reading
+and have the older job's cleanup delete the replacement. The profile comes from
+`?profile=` or, without it, from the uploaded file's name by the same
+`ProfileFromSlug` rule a local path uses.
 
 **A 1 GiB cap.** `MaxUploadBytes` (1 GiB, per-manager field so tests need not write
 one) stops a mistaken upload from filling the box's disk; an archive is an index

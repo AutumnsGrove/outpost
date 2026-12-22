@@ -492,6 +492,21 @@ func TestPackUploadRefusesWhatIsNotAnUpload(t *testing.T) {
 	}
 }
 
+func TestPackUploadIsRefusedWhileAPackJobOwnsTheSlot(t *testing.T) {
+	f, m, _ := newPackFixture(t)
+	release, err := m.Lease()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	body, headers := uploadRequest(t, "pack.mrpack", []byte("x"), f.formToken(t))
+	rec := f.do("POST", "/api/pack/upload", body, headers)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("upload during a job = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestPackUploadIsRefusedWhileRentedOrWithoutR2(t *testing.T) {
 	f, _, _ := newPackFixture(t)
 	f.setLive(t)

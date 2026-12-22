@@ -494,12 +494,23 @@ func (m *Manager) publishOptions(profile string) publish.Options {
 // second export arrives would otherwise point at the old build. The archive is
 // written to a temp file beside it and renamed only when complete, so a dropped
 // connection never leaves a half-written .mrpack for a preview to trip on.
+//
+// An upload takes the same slot as a preview, an install and a profile delete:
+// an install reads its archive at the start and discards that path when it
+// succeeds, so a replacement arriving mid-install would be deleted by the older
+// job, and an upload landing during a delete would write into a profile that is
+// being removed.
 func (m *Manager) ReceiveUpload(req UploadRequest) (Upload, error) {
 	var out Upload
 	profile, err := m.UploadProfile(req.Profile, req.Filename)
 	if err != nil {
 		return out, err
 	}
+	release, err := m.Lease()
+	if err != nil {
+		return out, err
+	}
+	defer release()
 
 	dir := m.uploadsDir()
 	if req.Body == nil {
