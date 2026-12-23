@@ -49,7 +49,8 @@ type Server struct {
 
 	// packs drives the modpack panel. Nil when the daemon has no R2 client, which
 	// hides the panel rather than offering buttons that fail.
-	packs *pack.Manager
+	packs         *pack.Manager
+	profilesCache profileCache
 }
 
 // Options is what the API needs that the orchestrator does not provide.

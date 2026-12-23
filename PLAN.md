@@ -1551,3 +1551,34 @@ stronger than a warning, but a mod that logs an `ERROR` and recovers is a real
 shape too, and killing a rent on a log line would turn a false positive into a
 wasted boot. The person watching the page now sees the cause within a minute and
 can press Stop themselves (PLAN 45).
+
+## Decision from the world-size branch (2026-12-22)
+
+### 56. A world's size belongs to its profile, not to the last four backups
+
+The sidebar's World & address panel drew the four newest backup rows, and a backup
+row has no profile: with two profiles it showed one world at 321 MB and another at
+990 KB, one after the other, with nothing saying they were different packs. Two
+packs are two worlds, and a world is the thing whose size decides what a save costs
+to upload and what a delete would lose.
+
+**The panel lists profiles, not backups.** Each row is one profile: its world's
+size (or "no world yet") and the pack installed beside it, because the two numbers
+answer different questions — a 321 MB world on a 900 MB pack is a playthrough, and a
+990 KB world on a 900 MB pack is a world just generated. It is a list rather than a
+pair, so a third profile needs no edit here. The last save's time and size still sit
+in the hero, which is where a session's own outcome is read; the backup history is
+still in the database for `outpost` and Meridian.
+
+**The sizes come in `/api/overview`, under `profiles`.** The sidebar polls that one
+request every five seconds, and `/api/pack` is not polled at all. Listing R2 on
+every poll would be the roster bug again, so the listing is cached like the roster,
+with the newest backup row in the key: a world upload always records one, so the
+new size shows on the next poll rather than when a TTL runs out. A pack write in
+this process — install, vanilla, switch, delete, world delete — invalidates the
+cache outright. The 30-second TTL is only the backstop for something another
+process changed, like an install from the CLI.
+
+Omitting `profiles` (no R2 credentials, or a listing that failed) leaves the panel
+on the old backup line instead of an empty card, and a failed listing is logged,
+never a 500 on the page.

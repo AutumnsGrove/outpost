@@ -379,6 +379,81 @@ func TestOverviewOffersThePlansAndPricesThem(t *testing.T) {
 	}
 }
 
+// profileOf returns the profile the overview reported, or fails.
+func profileOf(t *testing.T, f *fixture, id string) pack.Profile {
+	t.Helper()
+	rec := f.do("GET", "/api/overview", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("overview = %d: %s", rec.Code, rec.Body.String())
+	}
+	var out overviewResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range out.Profiles {
+		if p.ID == id {
+			return p
+		}
+	}
+	t.Fatalf("overview carries no profile %q: %+v", id, out.Profiles)
+	return pack.Profile{}
+}
+
+// The sidebar polls the overview, not /api/pack, so the world's size has to be in
+// it: the page used to show the last four backups, which are two profiles' worlds
+// interleaved, and nothing said which pack either one belonged to.
+func TestOverviewCarriesEveryProfilesPackAndWorldSize(t *testing.T) {
+	f, _, blobs := newPackFixture(t)
+	// A second profile, with a world of a different size, so one profile's world
+	// cannot stand in for both.
+	blobs.objects["profiles/second/pack.json"] = blobs.objects["profiles/cobblemon-fabric/pack.json"]
+	blobs.objects["profiles/second/mods/jei-1.0.jar"] = []byte("jar")
+	blobs.objects["profiles/second/world.tar.gz"] = []byte(strings.Repeat("w", 2048))
+
+	cobble := profileOf(t, f, "cobblemon-fabric")
+	if !cobble.HasWorld || cobble.WorldBytes != 5 || cobble.Bytes != 6 {
+		t.Errorf("cobblemon-fabric = %+v, want a 6-byte pack and a 5-byte world", cobble)
+	}
+	second := profileOf(t, f, "second")
+	if !second.HasWorld || second.WorldBytes != 2048 || second.Bytes != 3 {
+		t.Errorf("second = %+v, want a 3-byte pack and a 2048-byte world", second)
+	}
+}
+
+// A session's upload replaces the world and records a backup row; the sidebar has
+// to see the new size on the next poll, not a cached one from before the save.
+func TestOverviewRefreshesWorldSizeAfterASave(t *testing.T) {
+	f, _, blobs := newPackFixture(t)
+	if got := profileOf(t, f, "cobblemon-fabric"); got.WorldBytes != 5 {
+		t.Fatalf("before the save worldBytes = %d, want 5", got.WorldBytes)
+	}
+
+	blobs.objects["profiles/cobblemon-fabric/world.tar.gz"] = []byte(strings.Repeat("w", 4096))
+	_ = f.store.RecordBackup(4096, 1, "shutdown")
+
+	if got := profileOf(t, f, "cobblemon-fabric"); got.WorldBytes != 4096 {
+		t.Fatalf("after the save worldBytes = %d, want 4096: the poll served a cached listing", got.WorldBytes)
+	}
+}
+
+// Deleting a world from the pack panel is a write in this process, so the sidebar
+// must not keep showing the world until a cache happened to expire.
+func TestOverviewDropsAWorldDeletedFromThePackPanel(t *testing.T) {
+	f, _, _ := newPackFixture(t)
+	if got := profileOf(t, f, "cobblemon-fabric"); !got.HasWorld {
+		t.Fatalf("before the delete = %+v", got)
+	}
+
+	rec := f.do("POST", "/api/pack/world/delete", `{"token":"`+f.formToken(t)+`","profile":"cobblemon-fabric"}`, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	if got := profileOf(t, f, "cobblemon-fabric"); got.HasWorld || got.WorldBytes != 0 {
+		t.Fatalf("after the delete = %+v: the sidebar still shows the world", got)
+	}
+}
+
 // uploadRequest builds a multipart upload body and the headers that carry it:
 // the form token rides in a header because a multipart body has no JSON field.
 func uploadRequest(t *testing.T, filename string, content []byte, token string) (string, map[string]string) {

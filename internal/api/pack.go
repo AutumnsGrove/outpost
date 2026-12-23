@@ -258,6 +258,7 @@ func (s *Server) packInstall(w http.ResponseWriter, r *http.Request, raw []byte)
 		return
 	}
 	_ = s.store.Log("pack", "installing %s into profile %s", body.Source, job.Profile)
+	s.profilesCache.invalidate()
 	writeJSON(w, http.StatusAccepted, job)
 }
 
@@ -293,6 +294,7 @@ func (s *Server) packVanilla(w http.ResponseWriter, r *http.Request, raw []byte)
 		return
 	}
 	_ = s.store.Log("pack", "installing vanilla into profile %s", job.Profile)
+	s.profilesCache.invalidate()
 	writeJSON(w, http.StatusAccepted, job)
 }
 
@@ -310,6 +312,7 @@ func (s *Server) packUse(w http.ResponseWriter, r *http.Request, raw []byte) {
 		return
 	}
 	_ = s.store.Log("pack", "profile %s is now the active one (by page)", body.Profile)
+	s.profilesCache.invalidate()
 	writeJSON(w, http.StatusOK, map[string]string{"active": body.Profile})
 }
 
@@ -343,6 +346,7 @@ func (s *Server) packWorldDelete(w http.ResponseWriter, r *http.Request, raw []b
 		return
 	}
 	_ = s.store.Log("pack", "world of profile %s trashed to %s (%d bytes, by page)", body.Profile, res.Trash, res.Bytes)
+	s.profilesCache.invalidate()
 	writeJSON(w, http.StatusOK, map[string]string{
 		"message": fmt.Sprintf("world of %s (%s) moved to %s — recoverable until %s",
 			body.Profile, humanBytes(res.Bytes), res.Trash, res.Expires.Format("2 Jan 15:04")),
@@ -381,6 +385,7 @@ func (s *Server) packDelete(w http.ResponseWriter, r *http.Request, raw []byte) 
 		return
 	}
 	_ = s.store.Log("pack", "profile %s deleted (by page): %d asset key(s), world trashed to %s", body.Profile, res.Assets, res.World.Trash)
+	s.profilesCache.invalidate()
 
 	msg := "profile " + body.Profile + " is gone"
 	if res.Trashed {

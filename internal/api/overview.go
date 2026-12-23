@@ -11,6 +11,7 @@ import (
 
 	"github.com/autumnsgrove/outpost/internal/hetzner"
 	"github.com/autumnsgrove/outpost/internal/orchestrator"
+	"github.com/autumnsgrove/outpost/internal/pack"
 	"github.com/autumnsgrove/outpost/internal/roster"
 	"github.com/autumnsgrove/outpost/internal/store"
 	"github.com/autumnsgrove/outpost/internal/updatesignal"
@@ -128,6 +129,10 @@ type overviewResponse struct {
 	// PackMemoryGB is what the active pack asks for, so the page can say why a
 	// plan is greyed out.
 	PackMemoryGB int `json:"packMemoryGb"`
+	// Profiles is each profile's pack and world size, so the sidebar can say what
+	// a world weighs beside the pack it belongs to. Absent when the daemon has no
+	// R2 credentials.
+	Profiles []pack.Profile `json:"profiles,omitempty"`
 	// Extend is this session's hold: what the hero's keep-it-up control shows,
 	// and what it is allowed to ask for.
 	Extend orchestrator.Extend `json:"extend"`
@@ -212,6 +217,56 @@ func buildInfo() buildDTO {
 		}
 	}
 	return out
+}
+
+// profileCache keeps the page's five-second poll from listing both R2 buckets on
+// every request, for the same reason rosterCache exists: these sizes change when
+// a pack is written or a session uploads a world, not between two polls.
+//
+// The newest backup row is part of the key rather than a timer alone: a world
+// upload always records one, so the sidebar shows the new size on the next poll
+// instead of whenever a TTL happened to expire. A pack write in this process
+// invalidates outright (see pack.go); the TTL is only the backstop for changes
+// another process made, like a CLI install on the box.
+type profileCache struct {
+	mu       sync.Mutex
+	at       time.Time
+	active   string
+	backupID int64
+	list     []pack.Profile
+	err      error
+}
+
+const profileTTL = 30 * time.Second
+
+// profileReadTimeout is the cache's own deadline for one listing, like
+// rosterReadTimeout: a poll that hangs must not become every other poll's
+// problem. A variable so a test can shorten it.
+var profileReadTimeout = 10 * time.Second
+
+func (c *profileCache) invalidate() {
+	c.mu.Lock()
+	c.at = time.Time{}
+	c.mu.Unlock()
+}
+
+func (c *profileCache) get(ctx context.Context, m *pack.Manager, active string, backupID int64) ([]pack.Profile, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.at.IsZero() && c.active == active && c.backupID == backupID && time.Since(c.at) < profileTTL {
+		return c.list, c.err
+	}
+
+	read, cancel := context.WithTimeout(context.WithoutCancel(ctx), profileReadTimeout)
+	defer cancel()
+
+	list, err := m.Profiles(read, active)
+	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		// Nothing was learned: do not cache a timeout for the next poll to inherit.
+		return nil, err
+	}
+	c.list, c.err, c.active, c.backupID, c.at = list, err, active, backupID, time.Now()
+	return c.list, c.err
 }
 
 // rosterCache keeps the page's 5-second poll from becoming a 5-second R2 read.
@@ -337,6 +392,23 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	if planned {
 		out.Schedule = &schedule
+	}
+	if s.packs != nil {
+		// The sidebar's storage readout. A failure here is not a reason to 500 the
+		// page: the panel is empty and the next poll tries again.
+		if active, err := s.orch.ActiveProfile(); err != nil {
+			s.log.Warn("could not read the active profile for the storage panel", "err", err)
+		} else {
+			var newest int64
+			if len(backups) > 0 {
+				newest = backups[0].ID
+			}
+			if profiles, err := s.profilesCache.get(ctx, s.packs, active, newest); err != nil {
+				s.log.Warn("could not list profiles for the storage panel", "err", err)
+			} else {
+				out.Profiles = profiles
+			}
+		}
 	}
 	if s.updates.Configured() {
 		// This is also the once-a-page-load "is there anything new" question: it
