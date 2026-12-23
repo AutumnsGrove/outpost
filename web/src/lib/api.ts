@@ -208,6 +208,14 @@ export interface PackJob {
 	result?: PackJobResult;
 }
 
+export interface PackUpload {
+	/** Where the daemon stored it. Feed this to packPreview as the source. */
+	source: string;
+	/** The profile it will install into. Feed this to packPreview too. */
+	profile: string;
+	bytes: number;
+}
+
 /** One published version of a pack, as the picker shows it. */
 export interface PackVersion {
 	id: string;
@@ -351,6 +359,23 @@ export const packVersions = (source: string, token: string, profile = '') =>
  *  choose. Empty mc is the daemon's default (1.20.1). */
 export const packVanilla = (token: string, profile = '', newWorld = false, mc = '') =>
 	post<PackJob>('/api/pack/vanilla', { token, profile, activate: true, newWorld, mc });
+
+/** Hands a .mrpack to the daemon, which keeps it under packs/_uploads/ so preview
+ *  and install read it without the browser sending it twice. The form token rides
+ *  in a header because a multipart body has no JSON field for it. A profile name
+ *  aims the archive at an existing profile when the file is called something else. */
+export async function packUpload(file: File, token: string, profile = ''): Promise<PackUpload> {
+	const body = new FormData();
+	body.append('file', file, file.name);
+	const q = profile.trim() ? `?profile=${encodeURIComponent(profile.trim())}` : '';
+	return json<PackUpload>(
+		await fetch(`/api/pack/upload${q}`, {
+			method: 'POST',
+			headers: { 'X-Outpost-Token': token },
+			body
+		})
+	);
+}
 
 export const packPreview = (
 	source: string,

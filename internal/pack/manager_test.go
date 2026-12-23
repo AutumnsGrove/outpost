@@ -1,6 +1,7 @@
 package pack
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -873,7 +874,7 @@ func TestTheArchiveCachePrunesWhatIsPastItsRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	freed, count := m.pruneCache(time.Now())
+	freed, count := m.pruneCache(time.Now(), "")
 	if count != 1 || freed != 2048 {
 		t.Fatalf("pruned %d file(s), %d bytes; want the stale one only", count, freed)
 	}
@@ -882,5 +883,312 @@ func TestTheArchiveCachePrunesWhatIsPastItsRetention(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatalf("a fresh archive was pruned: %v", err)
+	}
+}
+
+// --- an uploaded .mrpack ----------------------------------------------------
+
+// waitJob blocks until the current job has finished, for the tests that drive a
+// Manager job and assert on how it ended.
+func waitJob(t *testing.T, m *Manager) *Job {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		got := m.Job()
+		if got != nil && (got.Phase == "done" || got.Phase == "failed") {
+			return got
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the job never finished")
+	return nil
+}
+
+func TestReceiveUploadStoresTheArchiveWherePreviewReadsIt(t *testing.T) {
+	api := newModrinth(t)
+	api.stage(t)
+
+	m, _ := newManager(t)
+	up, err := m.ReceiveUpload(UploadRequest{
+		Filename: "BecomingAutumn+Create.mrpack",
+		Body:     bytes.NewReader(api.mrpack),
+	})
+	if err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	if up.Profile != "becomingautumn-create" {
+		t.Fatalf("profile = %q, want one derived from the file name", up.Profile)
+	}
+	want := filepath.Join(m.Dir, "_uploads", "becomingautumn-create.mrpack")
+	if up.Source != want {
+		t.Fatalf("source = %q, want %q", up.Source, want)
+	}
+	if up.Bytes != int64(len(api.mrpack)) {
+		t.Fatalf("bytes = %d, want the archive's %d", up.Bytes, len(api.mrpack))
+	}
+	got, err := os.ReadFile(want)
+	if err != nil || !bytes.Equal(got, api.mrpack) {
+		t.Fatalf("stored archive does not match what was sent: %v", err)
+	}
+}
+
+func TestAnUploadedPackPreviewsThroughTheSameFetch(t *testing.T) {
+	api := newModrinth(t)
+	api.stage(t)
+
+	m, _ := newManager(t)
+	up, err := m.ReceiveUpload(UploadRequest{
+		Filename: "BecomingAutumn+Create.mrpack",
+		Body:     bytes.NewReader(api.mrpack),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.Preview(context.Background(), PreviewRequest{
+		Source: up.Source, Profile: up.Profile, MemoryGB: 4,
+	}); err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	job := waitJob(t, m)
+	if job.Phase != "done" {
+		t.Fatalf("preview failed: %s", job.Error)
+	}
+	res := job.Result
+	if res == nil {
+		t.Fatal("a finished preview has no result")
+	}
+	if res.Pack.Source != "file" {
+		t.Fatalf("source = %q, want the upload labelled file", res.Pack.Source)
+	}
+	if res.Pack.Name != "Test Pack" || res.Pack.Slug != "test-pack" {
+		t.Fatalf("pack = %+v, want the manifest's name and slug", res.Pack)
+	}
+	if res.Profile != up.Profile {
+		t.Fatalf("profile = %q, want %q", res.Profile, up.Profile)
+	}
+	if len(res.Mods) != 1 {
+		t.Fatalf("mods = %d, want the one server mod after the client-only drop", len(res.Mods))
+	}
+	if api.apiCalls.Load() != 0 {
+		t.Fatal("an uploaded pack made Modrinth API calls")
+	}
+}
+
+func TestAnUploadOverTheCapLeavesNothingBehind(t *testing.T) {
+	m, _ := newManager(t)
+	m.MaxUpload = 64
+
+	_, err := m.ReceiveUpload(UploadRequest{
+		Filename: "big.mrpack",
+		Body:     strings.NewReader(strings.Repeat("x", 65)),
+	})
+	if !errors.Is(err, ErrUploadTooLarge) {
+		t.Fatalf("oversized upload = %v, want ErrUploadTooLarge", err)
+	}
+	if entries, _ := os.ReadDir(m.uploadsDir()); len(entries) != 0 {
+		t.Fatalf("a refused upload left %d file(s) behind", len(entries))
+	}
+
+	// Zero bytes is not a pack either, and is refused before a preview would fail
+	// on it.
+	if _, err := m.ReceiveUpload(UploadRequest{Filename: "empty.mrpack"}); err == nil {
+		t.Fatal("an empty upload was accepted")
+	}
+
+	// Exactly at the cap is allowed: it is a ceiling, not an exclusive one.
+	up, err := m.ReceiveUpload(UploadRequest{
+		Filename: "fits.mrpack",
+		Body:     strings.NewReader(strings.Repeat("x", 64)),
+	})
+	if err != nil {
+		t.Fatalf("upload at the cap: %v", err)
+	}
+	if up.Bytes != 64 {
+		t.Fatalf("bytes = %d, want 64", up.Bytes)
+	}
+}
+
+func TestAnUploadStaysInsideTheUploadDirectory(t *testing.T) {
+	m, _ := newManager(t)
+
+	// A browser filename is a path, and it is the base name that names the profile:
+	// nothing a client sends can steer the write out of _uploads/.
+	up, err := m.ReceiveUpload(UploadRequest{
+		Filename: "../../etc/passwd.mrpack",
+		Body:     strings.NewReader("archive"),
+	})
+	if err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	if up.Profile != "passwd" {
+		t.Fatalf("profile = %q, want the base name", up.Profile)
+	}
+	if filepath.Dir(up.Source) != m.uploadsDir() {
+		t.Fatalf("source = %q, want a file directly under %q", up.Source, m.uploadsDir())
+	}
+
+	if _, err := m.ReceiveUpload(UploadRequest{Filename: "pack.zip", Body: strings.NewReader("x")}); err == nil ||
+		!strings.Contains(err.Error(), ".mrpack") {
+		t.Fatalf("a non-.mrpack upload = %v, want a refusal naming .mrpack", err)
+	}
+	if _, err := m.ReceiveUpload(UploadRequest{Profile: "../etc", Filename: "x.mrpack", Body: strings.NewReader("x")}); err == nil {
+		t.Fatal("a traversal name was accepted as a profile")
+	}
+}
+
+func TestASecondUploadReplacesTheFirstForTheSameProfile(t *testing.T) {
+	m, _ := newManager(t)
+
+	first, err := m.ReceiveUpload(UploadRequest{Filename: "Pack.mrpack", Body: strings.NewReader("first build")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.ReceiveUpload(UploadRequest{Filename: "Pack.mrpack", Body: strings.NewReader("second build, longer")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Source != second.Source {
+		t.Fatalf("a re-upload landed at %q, want the first upload's %q replaced", second.Source, first.Source)
+	}
+	got, err := os.ReadFile(second.Source)
+	if err != nil || string(got) != "second build, longer" {
+		t.Fatalf("stored archive = %q (%v), want the second build", got, err)
+	}
+	if entries, _ := os.ReadDir(m.uploadsDir()); len(entries) != 1 {
+		t.Fatalf("uploads hold %d file(s), want one per profile", len(entries))
+	}
+}
+
+func TestDeletingAProfileRemovesItsUpload(t *testing.T) {
+	m, _ := newManager(t)
+	up, err := m.ReceiveUpload(UploadRequest{Profile: "test-pack", Filename: "x.mrpack", Body: strings.NewReader("archive bytes")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := m.DeleteProfile(context.Background(), "test-pack", "other", time.Now)
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if res.LocalBytes != int64(len("archive bytes")) {
+		t.Fatalf("LocalBytes = %d, want the upload's size reported", res.LocalBytes)
+	}
+	if _, err := os.Stat(up.Source); !os.IsNotExist(err) {
+		t.Fatal("the uploaded archive survived its profile")
+	}
+}
+
+func TestDiscardUploadLeavesFilesOutsideTheUploadDirectoryAlone(t *testing.T) {
+	m, _ := newManager(t)
+	up, err := m.ReceiveUpload(UploadRequest{Profile: "test-pack", Filename: "x.mrpack", Body: strings.NewReader("archive")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Somebody's own .mrpack, the sort a CLI `pack fetch <path>` reads.
+	mine := filepath.Join(m.Dir, "my-pack.mrpack")
+	if err := os.WriteFile(mine, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m.discardUpload(up.Source)
+	m.discardUpload(mine)
+	if _, err := os.Stat(up.Source); !os.IsNotExist(err) {
+		t.Fatal("the received upload was not removed")
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Fatal("discardUpload deleted a file this manager never received")
+	}
+}
+
+func TestPruningArchivesKeepsTheUploadAJobIsAboutToRead(t *testing.T) {
+	m, _ := newManager(t)
+	if err := os.MkdirAll(m.uploadsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keep := m.uploadPath("kept")
+	old := m.uploadPath("old")
+	fresh := m.uploadPath("fresh")
+	for _, p := range []string{keep, old, fresh} {
+		if err := os.WriteFile(p, make([]byte, 100), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := time.Now().Add(-cacheRetention - time.Hour)
+	for _, p := range []string{keep, old} {
+		if err := os.Chtimes(p, stale, stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	freed, count := m.pruneCache(time.Now(), keep)
+	if count != 1 || freed != 100 {
+		t.Fatalf("pruned %d file(s), %d bytes; want only the stale upload", count, freed)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("the archive the job was about to read was swept: %v", err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatal("a stale upload survived the sweep")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("a fresh upload was swept: %v", err)
+	}
+}
+
+func TestReceiveUploadIsRefusedWhileAJobOrDeleteOwnsTheSlot(t *testing.T) {
+	m, _ := newManager(t)
+
+	// A preview or install in flight: the archive an install reads must not be
+	// replaced under it, or the older job's cleanup would delete the replacement.
+	job, err := m.begin("install", "test-pack", "test-pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ReceiveUpload(UploadRequest{Filename: "x.mrpack", Body: strings.NewReader("archive")}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("upload during a job = %v, want ErrBusy", err)
+	}
+	// Nothing was written while the slot was held.
+	if _, err := os.Stat(m.uploadPath("x")); !os.IsNotExist(err) {
+		t.Fatal("a refused upload wrote its archive anyway")
+	}
+	m.run(context.Background(), job, func(context.Context) (*JobResult, error) { return &JobResult{}, nil })
+	waitJob(t, m)
+
+	// A profile delete holds the same slot, so an upload cannot land in a profile
+	// that is being removed.
+	release, err := m.Lease()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ReceiveUpload(UploadRequest{Filename: "x.mrpack", Body: strings.NewReader("archive")}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("upload during a delete = %v, want ErrBusy", err)
+	}
+	release()
+
+	if _, err := m.ReceiveUpload(UploadRequest{Filename: "x.mrpack", Body: strings.NewReader("archive")}); err != nil {
+		t.Fatalf("upload after the slot was freed: %v", err)
+	}
+}
+
+func TestAFailedInstallKeepsTheUploadedArchiveForARetry(t *testing.T) {
+	m, store := newManager(t)
+	store.objects["server/whitelist.json"] = []byte(`[{"uuid":"x","name":"Notch"}]`)
+
+	// Not a zip: the fetch fails, and the archive has to still be there so the
+	// retry does not need a second 300 MB upload.
+	up, err := m.ReceiveUpload(UploadRequest{Profile: "test-pack", Filename: "broken.mrpack", Body: strings.NewReader("not a zip")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Install(context.Background(), InstallRequest{Source: up.Source, Profile: up.Profile, MemoryGB: 4}); err != nil {
+		t.Fatalf("install start: %v", err)
+	}
+	job := waitJob(t, m)
+	if job.Phase != "failed" {
+		t.Fatalf("install of a non-zip = %s, want failed", job.Phase)
+	}
+	if _, err := os.Stat(up.Source); err != nil {
+		t.Fatalf("a failed install deleted the uploaded archive: %v", err)
 	}
 }

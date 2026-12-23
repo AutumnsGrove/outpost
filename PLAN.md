@@ -1451,9 +1451,110 @@ five direct dependencies, and the issue says only "if the count grows".
 The issue also names `deploy/meridian/tile.yaml` as the model for the others; that
 file is not in this repository.
 
+## Decision from the uploaded-mrpack branch (issue 47)
+
+The ask: a pack built in a launcher — a `.mrpack` exported from Prism — should be
+installable on the page like any Modrinth pack. The panel only had a door for a
+Modrinth slug or link, even though `pack fetch <path>` already read a local `.mrpack`
+and the whole side/dependency/prune pipeline with it.
+
+### 54. An uploaded .mrpack is a file source, and the panel has a door for one
+
+**The door, not a second pipeline.** `POST /api/pack/upload` takes a multipart
+archive and stores it under `packs/_uploads/<profile>.mrpack`; the response carries
+that path as `source` and the profile, and the page feeds both to the existing
+preview endpoint exactly as it would a link. Nothing in `Fetch` changed for uploads:
+same manifest reader, same `env.server` and Modrinth side rules (42), same hard-dep
+rescue (40), same `pruneLocal`, same `CheckPack` refusal of a Minecraft version with
+no JDK before a job touches a mod.
+
+**Why a header for the token.** The page endpoints carry the form token in a JSON
+body; a multipart upload has no JSON body to put it in, so `X-Outpost-Token` carries
+it instead. A custom header also keeps the request out of the browser's "simple
+request" class, so another site cannot post an archive silently even before the
+cross-site guard answers.
+
+**Streamed, not parsed.** The archive goes straight from the request to a temp file
+beside its destination and is renamed when complete, so a dropped connection leaves
+no half-written `.mrpack` for a preview to read. `ParseMultipartForm` was the obvious
+alternative and is wrong here: it would spool 300 MB into `/tmp` first, and on the
+Potato `/tmp` is the container's tmpfs — RAM. One archive per profile; a second
+upload replaces the first, and an upload takes the same slot as a preview, install
+and delete — otherwise a second tab could replace the archive an install is reading
+and have the older job's cleanup delete the replacement. The profile comes from
+`?profile=` or, without it, from the uploaded file's name by the same
+`ProfileFromSlug` rule a local path uses.
+
+**A 1 GiB cap.** `MaxUploadBytes` (1 GiB, per-manager field so tests need not write
+one) stops a mistaken upload from filling the box's disk; an archive is an index
+plus overrides — the mods are URLs — so the cap is far above any real pack. Refused
+with 413 and nothing left behind; the HTTP handler stops reading at the cap rather
+than receiving a body it will only refuse.
+
+**Provenance is `"file"`, not `"modrinth"`.** `publish.Pack.Source` now says
+`"file"` for any `.mrpack` archive (local path, URL, upload) and `"modrinth"` only
+for a Modrinth project. The page's update check and `SamePack` both read that
+string: only a project has a version list, and an uploaded build is not silently
+treated as the Modrinth pack it was exported from. A Prism export's `versionId`
+becomes the displayed `VersionNumber` (Modrinth's API supplies the human number on
+a project fetch), and an archive with no name falls back to its file name rather
+than showing a blank pack.
+
+**Cleanup, in three places.** The uploaded archive is deleted after a *successful*
+install — not after the fetch, so a publish that failed can be retried without
+uploading 300 MB again — deleted with its profile, and swept at the same 14-day
+retention as the download cache. The sweep takes the source of the job it is
+starting as a keep-list: a returning user pressing Install on a preview from a
+fortnight ago must not have its archive removed out from under the fetch. Only
+files inside `_uploads/` are ever discarded; a path from the CLI is somebody's own
+file.
+
+**CurseForge URLs in the index are fetched as ordinary files.** A Prism export
+lists CurseForge-hosted mods with direct download URLs, so the upload carries them
+and no CurseForge API key is involved. Modrinth's per-project side lookup only
+recognises `cdn.modrinth.com` URLs; a file with no Modrinth project behind it is
+installed as the pack annotated it, which is 42's rule unchanged. 28's "Modrinth
+only" is about *sources* — a slug or link that needs the API — and stays.
+
+Not done, on purpose: no CLI change (it has `pack fetch <path>` already), no upload
+progress bar (the phase line says "uploading the .mrpack…"; fetch cannot report
+upload bytes without XHR), and no separate zip check at the door — the preview
+job's manifest read is the check, and a second one would only be a second wording.
+
+## Decision from the why-pacing branch (issue 79)
+
+### 55. A boot crash is reported when it appears, not when the timeout fires
+
+52 landed "a quiet read is not an answer and leaves the question for the next
+attempt", but the budget was still counted in tries: `whyTries = 3`, asked on every
+tick from miss 6. At the default 20 s tick those three reads are 2:00, 2:20 and
+2:40 — and a 154-mod pack on 1.21.1 spends four minutes loading before it crashes
+during server setup. The whole budget was spent on quiet logs before the crash
+line existed, the panel sat on "Building 14m / 15m" with nothing in the trail, and
+the only answer came from the timeout's own terminal question with a fresh key.
+The cause was right and eleven minutes late.
+
+**The pacing is the clock, not the tick.** `whyCooldown = time.Minute` is the least
+time between two log reads for the same box and phase. `whyTries` becomes a
+ceiling (20) for a box with a long configured provisioning timeout, not the rule:
+at the default tick a quiet boot is read once a minute, so a crash at minute 4 is
+reported at minute 5 as a `why` event while the state is still PROVISIONING, and
+the terminal `crash` question at the timeout still runs and appends the cause to
+`lastError`. A failed SSH read or a quiet log still does not count as the answer —
+only the answer sets `why_reported` — and `forgetCause` clears the pacing when the
+box answers, so a stall that recovers and stalls again gets asked immediately.
+The terminal keys (`…@crash`) are their own pacing scope, so the timeout and
+`rcon-dead` paths never wait on a cooldown.
+
+Not done, on purpose: provisioning still waits out its timeout. A crash line is
+stronger than a warning, but a mod that logs an `ERROR` and recovers is a real
+shape too, and killing a rent on a log line would turn a false positive into a
+wasted boot. The person watching the page now sees the cause within a minute and
+can press Stop themselves (PLAN 45).
+
 ## Decision from the world-size branch (2026-12-22)
 
-### 54. A world's size belongs to its profile, not to the last four backups
+### 56. A world's size belongs to its profile, not to the last four backups
 
 The sidebar's World & address panel drew the four newest backup rows, and a backup
 row has no profile: with two profiles it showed one world at 321 MB and another at
