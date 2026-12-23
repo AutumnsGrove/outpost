@@ -656,6 +656,64 @@ func TestASlowBootLogIsReadOnceAMinuteNotOnceATick(t *testing.T) {
 	}
 }
 
+// The issue-79 timeline itself: quiet reads at 2:00, 3:00 and 4:00, and the crash
+// only appearing after that. A budget counted in tries went silent at the third
+// quiet read; the question has to keep being asked across the whole provisioning
+// window, so the ceiling is a loop guard and the cooldown is what paces it.
+func TestProvisioningKeepsAskingPastThreeQuietReads(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.o.Start(context.Background(), "eu", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	h.probeErr = errors.New("never comes up")
+	h.remote.out = slowBootLog
+
+	reads := func() int {
+		n := 0
+		for _, c := range h.remote.calls {
+			if strings.Contains(c, "latest.log") {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Six missed probes: the first ask fires at two minutes, with nothing fatal in
+	// the log yet.
+	for i := 0; i < 6; i++ {
+		h.tick(t)
+	}
+	if got := reads(); got != 1 {
+		t.Fatalf("first read = %d, want 1", got)
+	}
+
+	// One quiet read a minute for four more minutes: five reads in total, well past
+	// the old three-try budget.
+	for i := 0; i < 4; i++ {
+		h.clock = h.clock.Add(whyCooldown)
+		h.tick(t)
+	}
+	if got := reads(); got != 5 {
+		t.Fatalf("reads after five minutes = %d, want 5; a try budget went silent early", got)
+	}
+	if said := eventsOfKind(t, h, "why"); len(said) != 0 {
+		t.Fatalf("a quiet boot filed a why: %q", said[0])
+	}
+
+	// The crash appears after minute five, and the next ask — still before the
+	// timeout — names it.
+	h.clock = h.clock.Add(whyCooldown)
+	h.remote.out = "java.lang.ExceptionInInitializerError: null\n"
+	h.tick(t)
+	reported := eventsOfKind(t, h, "why")
+	if len(reported) == 0 || !strings.Contains(reported[0], "ExceptionInInitializerError") {
+		t.Fatalf("a crash after five minutes of quiet reads went unreported: %v", reported)
+	}
+	if got := h.mustState(t); got != store.Provisioning {
+		t.Fatalf("state = %s; reporting is not giving up", got)
+	}
+}
+
 // A stall that recovers and then stalls again gets a second question: the first one's
 // budget was spent on a server that came back.
 func TestASecondStallGetsItsOwnQuestion(t *testing.T) {
