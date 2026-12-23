@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/autumnsgrove/outpost/internal/store"
 )
@@ -24,11 +25,18 @@ const (
 	// failure count.
 	whyAfterFailures = 3
 
+	// whyCooldown is the least time between two log reads for the same box and
+	// phase. Time, not ticks, because the caller's tick interval is configurable and
+	// because a large pack can load for four minutes before its crash line is
+	// written: reading every tick spent all three tries by minute 3 and left a 15-
+	// minute provisioning sitting on "Building" with the cause already on the box.
+	whyCooldown = time.Minute
+
 	// whyTries is how many times one VPS is asked at most, per phase of its life.
-	// Three, because the ask can land before the box can answer — SSH not up, the log
-	// not written yet — and neither may be the last word on a session. Bounded,
-	// because the caller is a loop.
-	whyTries = 3
+	// A ceiling for a box with a long configured provisioning timeout, not the
+	// pacing rule: twenty one-minute reads cover the default 15-minute window from
+	// the two-minute trigger onward.
+	whyTries = 20
 
 	// whyLines is how much log is asked for, and whyKeep how much of the distilled
 	// wreckage is stored. The event trail is a phone screen, not a log viewer.
@@ -148,23 +156,29 @@ func (o *Orchestrator) reportWhy(ctx context.Context, st store.ServerState, why 
 		return summary
 	}
 
-	// A failed attempt does not spend the question. Asking can land before the box
-	// can answer — SSH still coming up, the log not written — and one of those is
-	// not a reason to go silent for the rest of the session.
-	// Only an answer spends the question, and only three attempts are made anyway.
-	// Asking can land before the box can answer: SSH still coming up, or — the case
-	// that matters most — a log that exists but has nothing in it yet, because the
-	// failure has not happened. A `tail` of a quiet log exits 0, so that is not an
-	// SSH error and used to mark the box as reported.
+	// A failed or quiet attempt does not spend the question; only the clock spaces
+	// it. A read can land before the box can answer (SSH still coming up, the log
+	// not written) or before the failure has happened at all, and neither may be
+	// the last word on the session. The tries budget is a ceiling for a loop; the
+	// cooldown is what keeps an early quiet read from consuming it.
 	tries, _ := o.store.MetaInt("why_tries")
 	if forKey, _ := o.store.MetaGet("why_tries_for"); forKey != key {
 		tries = 0
 		_ = o.store.MetaSet("why_tries_for", key)
 	}
 	if tries >= whyTries {
-		return ""
+		return o.knownCause(st)
+	}
+	if lastFor, _ := o.store.MetaGet("why_last_ask_for"); lastFor == key {
+		if at, _ := o.store.MetaGet("why_last_ask"); at != "" {
+			if t, err := time.Parse(time.RFC3339, at); err == nil && o.now().Sub(t) < whyCooldown {
+				return o.knownCause(st)
+			}
+		}
 	}
 	_ = o.store.MetaSet("why_tries", fmt.Sprint(tries+1))
+	_ = o.store.MetaSet("why_last_ask", o.now().UTC().Format(time.RFC3339))
+	_ = o.store.MetaSet("why_last_ask_for", key)
 
 	out, err := o.deps.Remote.Run(ctx, o.dialHost(ctx, st), whyCommand)
 	if err != nil {
@@ -232,7 +246,10 @@ func (o *Orchestrator) knownCause(st store.ServerState) string {
 // pending question, and a stall that recovered cannot be blamed for a death an hour
 // later — nor can it spend the budget for a stall that comes after it.
 func (o *Orchestrator) forgetCause() {
-	for _, key := range []string{"why_summary", "why_summary_key", "why_reported", "why_tries_for"} {
+	for _, key := range []string{
+		"why_summary", "why_summary_key", "why_reported", "why_tries_for",
+		"why_last_ask", "why_last_ask_for",
+	} {
 		if v, err := o.store.MetaGet(key); err == nil && v != "" {
 			_ = o.store.MetaSet(key, "")
 		}
