@@ -18,6 +18,9 @@ describe('the shell cache', () => {
 	for (const { name, fn } of shellConformance(policy)) it(name, fn);
 
 	it('names the API and the health probe as Outpost data', () => {
+		// The literal, not just policy.cachePrefix === CACHE_PREFIX: changing the prefix orphans the caches
+		// the previous build left behind.
+		expect(CACHE_PREFIX).toBe('outpost-shell-');
 		expect(policy.cachePrefix).toBe(CACHE_PREFIX);
 		expect([...policy.dataPaths].sort()).toEqual(['/api', '/healthz']);
 	});
