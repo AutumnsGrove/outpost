@@ -122,6 +122,9 @@ export interface Overview {
 	sessions: Session[];
 	totals: { hours: number; cost: number; sessions: number };
 	backups: Backup[];
+	/** Each profile's pack and world size, for the sidebar's world list; absent
+	 *  when the daemon has no R2 credentials. */
+	profiles?: PackProfile[];
 	dns: Dns;
 	players: Players;
 	build: { commit: string; built: string; modified: boolean };

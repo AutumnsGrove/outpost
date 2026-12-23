@@ -423,8 +423,8 @@
 							{meta ? [meta.name, meta.versionNumber].filter(Boolean).join(' ') : 'hand-rolled pack'}
 							{#if meta?.mc}· <span class="mono">{identity(meta)}</span>{/if}
 							· {p.mods} mod{p.mods === 1 ? '' : 's'}
-							{#if p.bytes > 0}· {bytes(p.bytes)}{/if}
-							· {p.hasWorld ? 'has a world' : 'no world yet'}
+							{#if p.bytes > 0}· {bytes(p.bytes)} pack{/if}
+							· {p.hasWorld ? `${bytes(p.worldBytes ?? 0)} world` : 'no world yet'}
 						</span>
 					</span>
 					{#if deleting === p.id}

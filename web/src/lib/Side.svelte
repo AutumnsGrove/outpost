@@ -78,9 +78,26 @@
 
 <section class="card" aria-labelledby="world-h">
 	<h2 id="world-h"><HardDrive aria-hidden="true" />World &amp; address</h2>
-	{#if o.backups.length === 0}
-		<p class="muted">No backup yet. The first one is taken when the first session ends.</p>
-	{:else}
+	{#if o.profiles?.length}
+		<ul class="worlds">
+			{#each o.profiles as p (p.id)}
+				<li class:active={p.active}>
+					<span class="who">
+						<span class="name mono">{p.id}</span>
+						{#if p.active}<span class="badge" title="the next start boots this profile">active</span>{/if}
+					</span>
+					<span class="sizes">
+						{#if p.hasWorld}
+							<span class="num">{bytes(p.worldBytes ?? 0)}</span> world
+						{:else}
+							<span class="muted">no world yet</span>
+						{/if}
+						{#if p.bytes > 0}<span class="muted">· {bytes(p.bytes)} pack</span>{/if}
+					</span>
+				</li>
+			{/each}
+		</ul>
+	{:else if o.backups.length > 0}
 		<p class="lead">
 			<span class="num">{bytes(o.backups[0].sizeBytes)}</span> saved
 			<strong>{ago(o.backups[0].at, now)}</strong>
@@ -90,6 +107,8 @@
 				<li><span class="muted">{clock(b.at)}</span><span class="num">{bytes(b.sizeBytes)}</span></li>
 			{/each}
 		</ul>
+	{:else}
+		<p class="muted">No world yet. One is saved when the first session ends.</p>
 	{/if}
 	<p class="dns">
 		<span class="state {o.dns.state}" aria-hidden="true">
@@ -174,6 +193,51 @@
 	.list li {
 		display: flex;
 		justify-content: space-between;
+	}
+	.worlds {
+		list-style: none;
+		margin: 0 0 0.7rem;
+		padding: 0;
+		display: grid;
+		gap: 0.3rem;
+	}
+	.worlds li {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 0.2rem 0.6rem;
+		padding-bottom: 0.3rem;
+		border-bottom: 1px solid var(--line-soft);
+		font-size: 0.86rem;
+	}
+	.worlds li:last-child {
+		border-bottom: 0;
+		padding-bottom: 0;
+	}
+	.worlds li.active .name {
+		color: var(--moss);
+	}
+	.who {
+		display: flex;
+		align-items: baseline;
+		gap: 0.35rem;
+		min-width: 0;
+	}
+	.name {
+		font-size: 0.86rem;
+		overflow-wrap: anywhere;
+	}
+	.sizes {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.35rem;
+		font-size: 0.8rem;
+		white-space: nowrap;
+	}
+	.sizes .num {
+		color: var(--text);
 	}
 	.dns {
 		display: flex;
