@@ -328,9 +328,10 @@ func TestATransientSSHFailureDoesNotSpendTheQuestion(t *testing.T) {
 		h.tick(t)
 	}
 
-	// Now the box can answer.
+	// Now the box can answer, a minute later.
 	h.remote.err = nil
 	h.remote.out = "java.lang.NoSuchMethodError: 'boolean CommandSourceStack.hasPermission(int)'\n"
+	h.clock = h.clock.Add(whyCooldown)
 	h.tick(t)
 
 	reported := eventsOfKind(t, h, "why")
@@ -355,8 +356,10 @@ func TestAQuietLogIsNotTheLastWord(t *testing.T) {
 		h.tick(t)
 	}
 
-	// The pack then fails to resolve.
+	// The pack then fails to resolve. The next ask is a minute later: the quiet
+	// read did not spend the question.
 	h.remote.out = "Mod resolution failed\nImmediate reason: [HARD_DEP_NO_CANDIDATE chipped 3.0.7]\n"
+	h.clock = h.clock.Add(whyCooldown)
 	for i := 0; i < 3; i++ {
 		h.tick(t)
 	}
@@ -571,6 +574,85 @@ func TestABootCauseIsNotBlamedForALaterDeath(t *testing.T) {
 	// And a death is a crash even when the log could not be fetched.
 	if crashes := eventsOfKind(t, h, "crash"); len(crashes) == 0 {
 		t.Fatal("a death with an unreadable log logged no crash")
+	}
+}
+
+// The plushies timeline: a 154-mod boot writes nothing useful for the first few
+// minutes, then dies during server setup. Three reads on consecutive 20 s ticks
+// spent the old budget by 2:40, so the panel stayed on "Building" until the
+// 15-minute timeout finally asked again. A crash that appears after the first
+// read has to be reported while the server is still provisioning.
+func TestASlowCrashIsReportedWhileTheServerIsStillProvisioning(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.o.Start(context.Background(), "eu", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	h.probeErr = errors.New("never comes up")
+
+	// The log is mid-load: plenty of words, nothing fatal yet.
+	h.remote.out = "[01:51:00] [main/INFO]: Preparing spawn area: 12%\n"
+	for i := 0; i < 9; i++ {
+		h.tick(t)
+	}
+	if said := eventsOfKind(t, h, "why"); len(said) != 0 {
+		t.Fatalf("a healthy boot filed a why: %q", said[0])
+	}
+
+	// Four minutes later the pack crashes during setup, well past the three tries
+	// the old fixed budget allowed.
+	h.clock = h.clock.Add(4 * time.Minute)
+	h.remote.out = "java.lang.ExceptionInInitializerError: null\n" +
+		"Caused by: java.lang.IllegalStateException: This registry can't create intrusive holders\n"
+	h.tick(t)
+
+	reported := eventsOfKind(t, h, "why")
+	if len(reported) == 0 {
+		t.Fatal("a crash during provisioning went unreported until the timeout")
+	}
+	if !strings.Contains(reported[0], "ExceptionInInitializerError") {
+		t.Fatalf("the report does not name the cause: %q", reported[0])
+	}
+	if got := h.mustState(t); got != store.Provisioning {
+		t.Fatalf("state = %s; reporting is not giving up", got)
+	}
+	if crashes := eventsOfKind(t, h, "crash"); len(crashes) != 0 {
+		t.Fatalf("a provisioning why was filed as a crash: %q", crashes[0])
+	}
+}
+
+// The pacing is the clock, not the tick: a boot whose log is quiet is asked about
+// once a minute, not on every tick, so the budget lasts the provisioning window.
+func TestASlowBootLogIsReadOnceAMinuteNotOnceATick(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.o.Start(context.Background(), "eu", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	h.probeErr = errors.New("never comes up")
+	h.remote.out = slowBootLog
+
+	reads := func() int {
+		n := 0
+		for _, c := range h.remote.calls {
+			if strings.Contains(c, "latest.log") {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Twelve ticks at the default 20 s interval: the first ask fires at miss 6 and
+	// the next one is a minute away, whatever the tick count.
+	for i := 0; i < 12; i++ {
+		h.tick(t)
+	}
+	if got := reads(); got != 1 {
+		t.Fatalf("read the log %d time(s) in twelve ticks, want once", got)
+	}
+
+	h.clock = h.clock.Add(whyCooldown)
+	h.tick(t)
+	if got := reads(); got != 2 {
+		t.Fatalf("reads after a cooldown = %d, want 2", got)
 	}
 }
 

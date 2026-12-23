@@ -1520,3 +1520,34 @@ Not done, on purpose: no CLI change (it has `pack fetch <path>` already), no upl
 progress bar (the phase line says "uploading the .mrpack…"; fetch cannot report
 upload bytes without XHR), and no separate zip check at the door — the preview
 job's manifest read is the check, and a second one would only be a second wording.
+
+## Decision from the why-pacing branch (issue 79)
+
+### 55. A boot crash is reported when it appears, not when the timeout fires
+
+52 landed "a quiet read is not an answer and leaves the question for the next
+attempt", but the budget was still counted in tries: `whyTries = 3`, asked on every
+tick from miss 6. At the default 20 s tick those three reads are 2:00, 2:20 and
+2:40 — and a 154-mod pack on 1.21.1 spends four minutes loading before it crashes
+during server setup. The whole budget was spent on quiet logs before the crash
+line existed, the panel sat on "Building 14m / 15m" with nothing in the trail, and
+the only answer came from the timeout's own terminal question with a fresh key.
+The cause was right and eleven minutes late.
+
+**The pacing is the clock, not the tick.** `whyCooldown = time.Minute` is the least
+time between two log reads for the same box and phase. `whyTries` becomes a
+ceiling (20) for a box with a long configured provisioning timeout, not the rule:
+at the default tick a quiet boot is read once a minute, so a crash at minute 4 is
+reported at minute 5 as a `why` event while the state is still PROVISIONING, and
+the terminal `crash` question at the timeout still runs and appends the cause to
+`lastError`. A failed SSH read or a quiet log still does not count as the answer —
+only the answer sets `why_reported` — and `forgetCause` clears the pacing when the
+box answers, so a stall that recovers and stalls again gets asked immediately.
+The terminal keys (`…@crash`) are their own pacing scope, so the timeout and
+`rcon-dead` paths never wait on a cooldown.
+
+Not done, on purpose: provisioning still waits out its timeout. A crash line is
+stronger than a warning, but a mod that logs an `ERROR` and recovers is a real
+shape too, and killing a rent on a log line would turn a false positive into a
+wasted boot. The person watching the page now sees the cause within a minute and
+can press Stop themselves (PLAN 45).
