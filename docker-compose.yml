@@ -26,6 +26,10 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs: ["/tmp"]
+    # House standard 2.17 (issue #77): measured idle baseline 14.2 MiB (homelab/docs/outpost.md);
+    # 128 MiB leaves headroom and the separate 192 MiB swap cap bounds a leak.
+    mem_limit: 128m
+    memswap_limit: 192m
     # config.yaml, outpost.db, packs/ and the .mrpack cache are relative to the
     # image's WORKDIR (/data), so this one mount is the whole state.
     working_dir: /data
