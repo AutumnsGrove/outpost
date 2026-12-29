@@ -1033,6 +1033,7 @@ online-mode=true
 view-distance=10
 simulation-distance=10
 difficulty=normal
+allow-flight=true
 spawn-protection=0
 enable-command-block=false
 `
