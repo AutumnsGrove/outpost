@@ -183,6 +183,11 @@ func TestBuildGeneratesABootableServerFromNothing(t *testing.T) {
 	if !warningsContain(warnings, "start.sh") {
 		t.Errorf("warnings should mention the generated script: %v", warnings)
 	}
+	// Modded aircraft count as flying, and the vanilla flight check kicks a
+	// player who stays airborne with allow-flight left at its false default.
+	if !strings.Contains(have[key("server/server.properties")], "allow-flight=true") {
+		t.Errorf("generated server.properties should allow modded flight:\n%s", have[key("server/server.properties")])
+	}
 }
 
 func TestBuildSkipsWorldDirectories(t *testing.T) {
